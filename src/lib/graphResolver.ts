@@ -1,0 +1,360 @@
+import type { Connection } from "@xyflow/react";
+import type {
+  AssetRecord,
+  MediaSourceDescriptor,
+  ResolvedTaskMode,
+  TaskMode,
+} from "../shared/types";
+import type {
+  AudioAssetNodeData,
+  CanvasEdge,
+  CanvasNode,
+  DirectorNodeData,
+  ImageAssetNodeData,
+  PromptNoteNodeData,
+  VideoAssetNodeData,
+  VideoOutputNodeData,
+} from "../types/canvas";
+
+export interface WiredRefItem {
+  edgeId: string;
+  sourceNodeId: string;
+  label: string;
+  asset: AssetRecord;
+  descriptor: MediaSourceDescriptor;
+}
+
+export interface ResolvedDirectorInputs {
+  upstreamPrompts: { nodeId: string; text: string }[];
+  combinedPrompt: string;
+  startFrame: WiredRefItem | null;
+  endFrame: WiredRefItem | null;
+  refImages: WiredRefItem[];
+  refVideos: WiredRefItem[];
+  refAudios: WiredRefItem[];
+  resolvedMode: ResolvedTaskMode;
+}
+
+export type PortKind = "image" | "video" | "audio" | "prompt";
+
+export const PORT_COLORS: Record<PortKind, string> = {
+  image: "#10b981", // Emerald
+  video: "#8b5cf6", // Violet
+  audio: "#f59e0b", // Amber
+  prompt: "#38bdf8", // Sky
+};
+
+export function getHandlePortKind(
+  nodeType: string | undefined,
+  handleId: string | null | undefined,
+  direction: "source" | "target"
+): PortKind | null {
+  if (direction === "source") {
+    if (nodeType === "imageAsset") return "image";
+    if (nodeType === "videoAsset") {
+      return handleId === "audio" ? "audio" : "video";
+    }
+    if (nodeType === "videoOutput") return "video";
+    if (nodeType === "audioAsset") return "audio";
+    if (nodeType === "promptNote") return "prompt";
+    if (nodeType === "h3Director") return "video";
+    return null;
+  }
+
+  if (nodeType === "h3Director") {
+    if (handleId === "prompt") return "prompt";
+    if (
+      handleId === "startFrame" ||
+      handleId === "endFrame" ||
+      handleId === "refImages"
+    ) {
+      return "image";
+    }
+    if (handleId === "refVideos") return "video";
+    if (handleId === "refAudios") return "audio";
+  }
+  return null;
+}
+
+function createsCycle(
+  edges: CanvasEdge[],
+  source: string,
+  target: string
+): boolean {
+  if (source === target) return true;
+  const visited = new Set<string>();
+  const stack = [target];
+  while (stack.length > 0) {
+    const curr = stack.pop()!;
+    if (curr === source) return true;
+    if (visited.has(curr)) continue;
+    visited.add(curr);
+    for (const edge of edges) {
+      if (edge.source === curr) {
+        stack.push(edge.target);
+      }
+    }
+  }
+  return false;
+}
+
+export function isValidCanvasConnection(
+  conn: Connection,
+  nodes: CanvasNode[],
+  edges: CanvasEdge[]
+): boolean {
+  if (!conn.source || !conn.target) return false;
+  if (createsCycle(edges, conn.source, conn.target)) return false;
+
+  const sourceNode = nodes.find((n) => n.id === conn.source);
+  const targetNode = nodes.find((n) => n.id === conn.target);
+  if (!sourceNode || !targetNode) return false;
+
+  const sourceKind = getHandlePortKind(
+    sourceNode.type,
+    conn.sourceHandle,
+    "source"
+  );
+  const targetKind = getHandlePortKind(
+    targetNode.type,
+    conn.targetHandle,
+    "target"
+  );
+  if (!sourceKind || !targetKind || sourceKind !== targetKind) {
+    return false;
+  }
+
+  // Prevent duplicate identical connection
+  const dup = edges.some(
+    (e) =>
+      e.source === conn.source &&
+      e.target === conn.target &&
+      (e.sourceHandle || null) === (conn.sourceHandle || null) &&
+      (e.targetHandle || null) === (conn.targetHandle || null)
+  );
+  if (dup) return false;
+
+  const existingToTargetHandle = edges.filter(
+    (e) =>
+      e.target === conn.target &&
+      (e.targetHandle || null) === (conn.targetHandle || null)
+  );
+
+  if (conn.targetHandle === "startFrame" || conn.targetHandle === "endFrame") {
+    return existingToTargetHandle.length < 1;
+  }
+  if (conn.targetHandle === "refImages") {
+    return existingToTargetHandle.length < 9;
+  }
+  if (
+    conn.targetHandle === "refVideos" ||
+    conn.targetHandle === "refAudios"
+  ) {
+    return existingToTargetHandle.length < 3;
+  }
+
+  return true;
+}
+
+function sortByOrder<T extends { sourceNodeId: string }>(
+  items: T[],
+  order: string[] | undefined
+): T[] {
+  if (!order?.length) return items;
+  const pos = new Map<string, number>();
+  order.forEach((id, idx) => pos.set(id, idx));
+  return [...items].sort((a, b) => {
+    const ia = pos.get(a.sourceNodeId) ?? Number.MAX_SAFE_INTEGER;
+    const ib = pos.get(b.sourceNodeId) ?? Number.MAX_SAFE_INTEGER;
+    return ia - ib;
+  });
+}
+
+function assetToDescriptor(asset: AssetRecord): MediaSourceDescriptor {
+  return {
+    assetId: asset.id,
+    comfyRelPath: asset.comfyRelPath,
+    kind: asset.kind,
+    name: asset.name,
+  };
+}
+
+function extractVideoAssetFromNode(node: CanvasNode): {
+  asset: AssetRecord | null;
+  label: string;
+} {
+  if (node.type === "videoAsset") {
+    const d = node.data as VideoAssetNodeData;
+    return { asset: d.asset, label: d.label || d.asset?.name || "视频" };
+  }
+  if (node.type === "videoOutput") {
+    const d = node.data as VideoOutputNodeData;
+    const take =
+      d.takes.find((t) => t.id === d.activeTakeId) ??
+      d.takes[d.takes.length - 1];
+    if (!take) return { asset: null, label: d.label || "成片" };
+    return {
+      label: d.label || "成片",
+      asset: {
+        id: take.jobId,
+        sha256: take.jobId,
+        kind: "video",
+        name: `${d.label || "成片"}.mp4`,
+        filename: `${take.jobId}.mp4`,
+        mimeType: "video/mp4",
+        size: 0,
+        url: take.url,
+        width: take.width,
+        height: take.height,
+        durationSec: take.durationSec,
+        createdAt: take.createdAt,
+      },
+    };
+  }
+  return { asset: null, label: "" };
+}
+
+export function inferTaskMode(
+  inputs: {
+    startFrame: WiredRefItem | null;
+    endFrame: WiredRefItem | null;
+    refImages: WiredRefItem[];
+    refVideos: WiredRefItem[];
+    refAudios: WiredRefItem[];
+  },
+  manualMode: TaskMode
+): ResolvedTaskMode {
+  if (manualMode !== "auto") return manualMode;
+
+  const hasEndpoint = Boolean(inputs.startFrame || inputs.endFrame);
+  const hasRefs =
+    inputs.refImages.length > 0 ||
+    inputs.refVideos.length > 0 ||
+    inputs.refAudios.length > 0;
+
+  if (hasEndpoint && hasRefs) return "flr2v";
+  if ((inputs.startFrame && inputs.endFrame) || inputs.endFrame) return "fl2v";
+  if (inputs.startFrame) return "i2v";
+  if (hasRefs) return "r2v";
+  return "t2v";
+}
+
+export function resolveDirectorInputs(
+  directorNode: CanvasNode,
+  nodes: CanvasNode[],
+  edges: CanvasEdge[]
+): ResolvedDirectorInputs {
+  const data = directorNode.data as DirectorNodeData;
+  const incoming = edges.filter((e) => e.target === directorNode.id);
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+
+  const upstreamPrompts: { nodeId: string; text: string }[] = [];
+  let startFrame: WiredRefItem | null = null;
+  let endFrame: WiredRefItem | null = null;
+  const refImagesRaw: WiredRefItem[] = [];
+  const refVideosRaw: WiredRefItem[] = [];
+  const refAudiosRaw: WiredRefItem[] = [];
+
+  for (const edge of incoming) {
+    const src = nodeMap.get(edge.source);
+    if (!src) continue;
+    const h = edge.targetHandle;
+
+    if (h === "prompt" && src.type === "promptNote") {
+      const pd = src.data as PromptNoteNodeData;
+      const text = (pd.text || "").trim();
+      if (text) upstreamPrompts.push({ nodeId: src.id, text });
+    } else if (
+      (h === "startFrame" || h === "endFrame" || h === "refImages") &&
+      src.type === "imageAsset"
+    ) {
+      const imgData = src.data as ImageAssetNodeData;
+      if (!imgData.asset) continue;
+      const item: WiredRefItem = {
+        edgeId: edge.id,
+        sourceNodeId: src.id,
+        label: imgData.label || imgData.asset.name,
+        asset: imgData.asset,
+        descriptor: assetToDescriptor(imgData.asset),
+      };
+      if (h === "startFrame") startFrame = item;
+      else if (h === "endFrame") endFrame = item;
+      else refImagesRaw.push(item);
+    } else if (
+      h === "refVideos" &&
+      (src.type === "videoAsset" || src.type === "videoOutput")
+    ) {
+      const { asset, label } = extractVideoAssetFromNode(src);
+      if (!asset) continue;
+      refVideosRaw.push({
+        edgeId: edge.id,
+        sourceNodeId: src.id,
+        label,
+        asset,
+        descriptor: assetToDescriptor(asset),
+      });
+    } else if (h === "refAudios") {
+      if (src.type === "audioAsset") {
+        const ad = src.data as AudioAssetNodeData;
+        if (!ad.asset) continue;
+        refAudiosRaw.push({
+          edgeId: edge.id,
+          sourceNodeId: src.id,
+          label: ad.label || ad.asset.name,
+          asset: ad.asset,
+          descriptor: assetToDescriptor(ad.asset),
+        });
+      } else if (src.type === "videoAsset") {
+        const vd = src.data as VideoAssetNodeData;
+        if (!vd.asset) continue;
+        refAudiosRaw.push({
+          edgeId: edge.id,
+          sourceNodeId: src.id,
+          label: vd.label || vd.asset.name,
+          asset: vd.asset,
+          descriptor: {
+            ...assetToDescriptor(vd.asset),
+            kind: "audio",
+          },
+        });
+      }
+    }
+  }
+
+  const refImages = sortByOrder(refImagesRaw, data.refImageOrder).slice(0, 9);
+  const refVideos = sortByOrder(refVideosRaw, data.refVideoOrder).slice(0, 3);
+  const refAudios = sortByOrder(refAudiosRaw, data.refAudioOrder).slice(0, 3);
+
+  const combinedPrompt = [
+    ...upstreamPrompts.map((p) => p.text),
+    (data.prompt || "").trim(),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const resolvedMode = inferTaskMode(
+    { startFrame, endFrame, refImages, refVideos, refAudios },
+    data.taskMode
+  );
+
+  return {
+    upstreamPrompts,
+    combinedPrompt,
+    startFrame,
+    endFrame,
+    refImages,
+    refVideos,
+    refAudios,
+    resolvedMode,
+  };
+}
+
+export function durationToMinimaxFramesClient(
+  seconds: number,
+  fps = 24
+): number {
+  const a = Math.max(0.1, seconds || 5);
+  const n = Math.max(5, Math.round(a * fps));
+  const rem = (5 - (n % 17)) % 17;
+  return n + rem;
+}
