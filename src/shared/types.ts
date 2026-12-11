@@ -101,6 +101,8 @@ export interface DirectorParams {
 export interface MediaSourceDescriptor {
   assetId?: string;
   comfyRelPath?: string;
+  url?: string;
+  framePosition?: "first" | "last";
   kind: MediaKind;
   name?: string;
 }
@@ -151,6 +153,8 @@ export interface GenerationJob {
     type: string;
   };
   error?: string;
+  startedAt?: number;
+  elapsedSec?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -158,11 +162,13 @@ export interface GenerationJob {
 export interface TakeRecord {
   id: string;
   jobId: string;
+  outputAssetId?: string;
   url: string;
   comfyUrl?: string;
   taskType: ResolvedTaskMode;
   seed: number;
   durationSec: number;
+  elapsedSec?: number;
   frameCount: number;
   width: number;
   height: number;

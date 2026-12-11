@@ -1,10 +1,40 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Download, Scissors, Trash2 } from "lucide-react";
+import { Clock, Download, Scissors, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { extractVideoFrame } from "../../lib/frameExtract";
 import { PORT_COLORS } from "../../lib/graphResolver";
 import { useCanvasStore } from "../../store/canvasStore";
+import type { TakeRecord } from "../../shared/types";
 import type { VideoOutputNodeData } from "../../types/canvas";
+
+function resolveTakeElapsedSec(take: TakeRecord | undefined): number | null {
+  if (!take) return null;
+  if (
+    typeof take.elapsedSec === "number" &&
+    Number.isFinite(take.elapsedSec) &&
+    take.elapsedSec >= 0
+  ) {
+    return take.elapsedSec;
+  }
+  const m = /^job_(\d+)_/.exec(take.jobId || "");
+  if (m && Number.isFinite(take.createdAt)) {
+    const diffSec = (take.createdAt - Number(m[1])) / 1000;
+    if (diffSec > 0 && diffSec < 86400) {
+      return Number(diffSec.toFixed(1));
+    }
+  }
+  return null;
+}
+
+function formatElapsed(seconds: number): string {
+  const totalSec = Math.max(0, Math.round(seconds));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins > 0) {
+    return `${mins}分${secs}秒`;
+  }
+  return `${secs}秒`;
+}
 
 export function VideoOutputNode({ id, data, selected }: NodeProps) {
   const nodeData = data as VideoOutputNodeData;
@@ -19,6 +49,7 @@ export function VideoOutputNode({ id, data, selected }: NodeProps) {
   const activeTake =
     nodeData.takes.find((t) => t.id === nodeData.activeTakeId) ??
     nodeData.takes[nodeData.takes.length - 1];
+  const elapsedSec = resolveTakeElapsedSec(activeTake);
 
   const handleExtract = async (mode: "current" | "last") => {
     const vid = videoRef.current;
@@ -134,6 +165,15 @@ export function VideoOutputNode({ id, data, selected }: NodeProps) {
             <span className="rounded bg-white/5 px-1.5 py-0.5">
               seed:{activeTake.seed}
             </span>
+            {elapsedSec !== null && (
+              <span
+                className="inline-flex items-center gap-1 rounded bg-white/5 px-1.5 py-0.5 text-slate-300"
+                title={`生成耗时 ${elapsedSec.toFixed(1)} 秒`}
+              >
+                <Clock className="h-2.5 w-2.5 text-slate-400" />
+                {formatElapsed(elapsedSec)}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center justify-between gap-1.5">

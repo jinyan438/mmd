@@ -2,12 +2,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { extractVideoFramePng } from "../server/comfyBridge.ts";
 import type { ComfyApiGraph } from "../server/config.ts";
 import {
   buildH3WorkflowGraph,
   durationToMinimaxFrames,
 } from "../server/workflowBuilder.ts";
+import {
+  isValidCanvasConnection,
+  resolveDirectorInputs,
+} from "../src/lib/graphResolver.ts";
 import type { DirectorParams, ResolvedTaskMode } from "../src/shared/types.ts";
+import type { CanvasEdge, CanvasNode } from "../src/types/canvas.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -237,4 +243,198 @@ assert.ok(
   "seed -1 should resolve to random uint32"
 );
 
-console.log("ALL 7 MODES + 3D REFINE + SELFLIFT + 480P/768P VERIFIED OK");
+// 4. VideoOutput / H3Director -> startFrame + refImages resolves to FLR2V (Reference to Video + Add Guide)
+const refImgNode: CanvasNode = {
+  id: "img_1",
+  type: "imageAsset",
+  position: { x: 0, y: 0 },
+  data: {
+    label: "角色图",
+    asset: {
+      id: "ast_img1",
+      sha256: "abc",
+      kind: "image",
+      name: "char.png",
+      filename: "char.png",
+      mimeType: "image/png",
+      size: 100,
+      url: "/media/assets/char.png",
+      createdAt: 1,
+    },
+  },
+};
+const shot1Node: CanvasNode = {
+  id: "dir_1",
+  type: "h3Director",
+  position: { x: 200, y: 0 },
+  data: {
+    label: "镜头 01",
+    taskMode: "auto",
+    prompt: "shot 1",
+    negativePrompt: "bad video",
+    params: baseParams,
+    refImageOrder: [],
+    refVideoOrder: [],
+    refAudioOrder: [],
+  },
+};
+const shot1OutNode: CanvasNode = {
+  id: "out_1",
+  type: "videoOutput",
+  position: { x: 500, y: 0 },
+  data: {
+    label: "镜头 01 成片",
+    directorNodeId: "dir_1",
+    activeTakeId: "take_1",
+    takes: [
+      {
+        id: "take_1",
+        jobId: "job_test_001",
+        url: "/media/outputs/job_test_001.mp4",
+        taskType: "r2v",
+        seed: 123,
+        durationSec: 5,
+        frameCount: 124,
+        width: 1376,
+        height: 768,
+        prompt: "shot 1",
+        createdAt: 1,
+      },
+    ],
+  },
+};
+const shot2Node: CanvasNode = {
+  id: "dir_2",
+  type: "h3Director",
+  position: { x: 800, y: 0 },
+  data: {
+    label: "镜头 02",
+    taskMode: "auto",
+    prompt: "<Picture 1> continues moving",
+    negativePrompt: "bad video",
+    params: baseParams,
+    refImageOrder: [],
+    refVideoOrder: [],
+    refAudioOrder: [],
+  },
+};
+const vidAssetNode: CanvasNode = {
+  id: "vid_1",
+  type: "videoAsset",
+  position: { x: 0, y: 200 },
+  data: { label: "素材视频", asset: null },
+};
+
+const baseNodes: CanvasNode[] = [
+  refImgNode,
+  shot1Node,
+  shot1OutNode,
+  shot2Node,
+  vidAssetNode,
+];
+const baseEdges: CanvasEdge[] = [
+  {
+    id: "e_out",
+    source: "dir_1",
+    sourceHandle: "video",
+    target: "out_1",
+    targetHandle: "videoIn",
+  },
+  {
+    id: "e_ref",
+    source: "img_1",
+    sourceHandle: "image",
+    target: "dir_2",
+    targetHandle: "refImages",
+  },
+];
+
+assert.equal(
+  isValidCanvasConnection(
+    {
+      source: "out_1",
+      sourceHandle: "video",
+      target: "dir_2",
+      targetHandle: "startFrame",
+    },
+    baseNodes,
+    baseEdges
+  ),
+  true,
+  "videoOutput -> startFrame should be allowed"
+);
+assert.equal(
+  isValidCanvasConnection(
+    {
+      source: "vid_1",
+      sourceHandle: "audio",
+      target: "dir_2",
+      targetHandle: "startFrame",
+    },
+    baseNodes,
+    baseEdges
+  ),
+  false,
+  "videoAsset audio handle -> startFrame must be rejected"
+);
+
+const edgesFromOutput: CanvasEdge[] = [
+  ...baseEdges,
+  {
+    id: "e_chain",
+    source: "out_1",
+    sourceHandle: "video",
+    target: "dir_2",
+    targetHandle: "startFrame",
+  },
+];
+const resolvedShot2 = resolveDirectorInputs(shot2Node, baseNodes, edgesFromOutput);
+assert.equal(resolvedShot2.resolvedMode, "flr2v");
+assert.equal(resolvedShot2.startFramePending, false);
+assert.equal(resolvedShot2.startFrame?.asset.kind, "video");
+assert.equal(resolvedShot2.startFrame?.descriptor.framePosition, "last");
+assert.equal(
+  resolvedShot2.startFrame?.descriptor.url,
+  "/media/outputs/job_test_001.mp4"
+);
+assert.equal(resolvedShot2.refImages.length, 1);
+
+// Direct h3Director -> h3Director startFrame resolves through linked videoOutput
+const edgesFromDirector: CanvasEdge[] = [
+  ...baseEdges,
+  {
+    id: "e_dir_chain",
+    source: "dir_1",
+    sourceHandle: "video",
+    target: "dir_2",
+    targetHandle: "startFrame",
+  },
+];
+const resolvedViaDirector = resolveDirectorInputs(
+  shot2Node,
+  baseNodes,
+  edgesFromDirector
+);
+assert.equal(resolvedViaDirector.resolvedMode, "flr2v");
+assert.equal(
+  resolvedViaDirector.startFrame?.descriptor.url,
+  "/media/outputs/job_test_001.mp4"
+);
+
+// 5. Real ffmpeg last/first frame extraction smoke test if sample output exists
+const sampleVideo = path.resolve(
+  __dirname,
+  "../data/outputs/job_1796891755774_dca4c0.mp4"
+);
+if (fs.existsSync(sampleVideo)) {
+  const lastPng = await extractVideoFramePng(sampleVideo, "last");
+  assert.ok(lastPng.byteLength > 1000, "last frame PNG should be non-empty");
+  assert.equal(lastPng.subarray(0, 4).toString("hex"), "89504e47");
+  const firstPng = await extractVideoFramePng(sampleVideo, "first");
+  assert.ok(firstPng.byteLength > 1000, "first frame PNG should be non-empty");
+  assert.equal(firstPng.subarray(0, 4).toString("hex"), "89504e47");
+}
+
+console.log(
+  "ALL 7 MODES + VIDEO-TO-STARTFRAME FLR2V + FFMPEG LAST FRAME + 3D REFINE VERIFIED OK"
+);

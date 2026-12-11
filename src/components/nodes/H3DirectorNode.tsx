@@ -157,6 +157,8 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
   const hasAnyChips =
     Boolean(resolved?.startFrame) ||
     Boolean(resolved?.endFrame) ||
+    Boolean(resolved?.startFramePending) ||
+    Boolean(resolved?.endFramePending) ||
     refImageIds.length > 0 ||
     refVideoIds.length > 0 ||
     refAudioIds.length > 0;
@@ -242,27 +244,65 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
         {/* Connected Reference Chip Bar */}
         {hasAnyChips && resolved && (
           <div className="flex flex-wrap gap-1.5 rounded-xl border border-white/6 bg-[#0b0d12]/80 p-1.5">
-            {resolved.startFrame && (
-              <div className="flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 pr-1.5">
-                <img
-                  src={resolved.startFrame.asset.url}
-                  alt=""
-                  className="h-6 w-6 rounded-l-lg object-cover"
-                />
-                <span className="text-[10px] font-medium text-emerald-300">
-                  首帧
+            {resolved.startFrame &&
+              (resolved.startFrame.asset.kind === "video" ? (
+                <div
+                  className="flex items-center gap-1 rounded-lg border border-violet-500/35 bg-violet-500/15 px-1.5 py-1"
+                  title={`自动取「${resolved.startFrame.label}」尾帧作为首帧`}
+                >
+                  <Film className="h-3 w-3 text-violet-300" />
+                  <span className="text-[10px] font-medium text-violet-200">
+                    首帧·尾帧续写
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 pr-1.5">
+                  <img
+                    src={resolved.startFrame.asset.url}
+                    alt=""
+                    className="h-6 w-6 rounded-l-lg object-cover"
+                  />
+                  <span className="text-[10px] font-medium text-emerald-300">
+                    首帧
+                  </span>
+                </div>
+              ))}
+            {!resolved.startFrame && resolved.startFramePending && (
+              <div className="flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-1.5 py-1">
+                <Film className="h-3 w-3 text-amber-300" />
+                <span className="text-[10px] font-medium text-amber-200">
+                  首帧·待生成
                 </span>
               </div>
             )}
-            {resolved.endFrame && (
-              <div className="flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 pr-1.5">
-                <img
-                  src={resolved.endFrame.asset.url}
-                  alt=""
-                  className="h-6 w-6 rounded-l-lg object-cover"
-                />
-                <span className="text-[10px] font-medium text-emerald-300">
-                  尾帧
+            {resolved.endFrame &&
+              (resolved.endFrame.asset.kind === "video" ? (
+                <div
+                  className="flex items-center gap-1 rounded-lg border border-violet-500/35 bg-violet-500/15 px-1.5 py-1"
+                  title={`自动取「${resolved.endFrame.label}」首帧作为尾帧`}
+                >
+                  <Film className="h-3 w-3 text-violet-300" />
+                  <span className="text-[10px] font-medium text-violet-200">
+                    尾帧·视频首帧
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 pr-1.5">
+                  <img
+                    src={resolved.endFrame.asset.url}
+                    alt=""
+                    className="h-6 w-6 rounded-l-lg object-cover"
+                  />
+                  <span className="text-[10px] font-medium text-emerald-300">
+                    尾帧
+                  </span>
+                </div>
+              ))}
+            {!resolved.endFrame && resolved.endFramePending && (
+              <div className="flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-1.5 py-1">
+                <Film className="h-3 w-3 text-amber-300" />
+                <span className="text-[10px] font-medium text-amber-200">
+                  尾帧·待生成
                 </span>
               </div>
             )}

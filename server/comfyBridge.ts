@@ -1,7 +1,11 @@
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import WebSocket from "ws";
 import {
+  ASSETS_DIR,
   getActiveWorkflow,
   getSettings,
   normalizeComfyUrl,
@@ -187,6 +191,233 @@ async function uploadChunkedToComfy(
   return rel;
 }
 
+interface ResolvedLocalMedia {
+  filePath: string;
+  filename: string;
+  mimeType: string;
+  sha256?: string;
+  cleanup?: () => void;
+}
+
+function runFfmpegPng(args: string[]): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "ffmpeg",
+      args,
+      {
+        encoding: "buffer",
+        maxBuffer: 64 * 1024 * 1024,
+        timeout: 30000,
+      },
+      (err, stdout, stderr) => {
+        if (err) {
+          const detail = stderr ? stderr.toString("utf-8").trim() : err.message;
+          reject(new Error(`ffmpeg 抽帧失败: ${detail || err.message}`));
+          return;
+        }
+        resolve(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout));
+      }
+    );
+  });
+}
+
+function isValidPngBuffer(buf: Buffer): boolean {
+  return (
+    buf.byteLength > 16 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  );
+}
+
+export async function extractVideoFramePng(
+  videoPath: string,
+  position: "first" | "last" = "last"
+): Promise<Buffer> {
+  if (position === "first") {
+    const buf = await runFfmpegPng([
+      "-v",
+      "error",
+      "-i",
+      videoPath,
+      "-frames:v",
+      "1",
+      "-f",
+      "image2pipe",
+      "-vcodec",
+      "png",
+      "pipe:1",
+    ]);
+    if (!isValidPngBuffer(buf)) {
+      throw new Error("无法从视频中提取首帧");
+    }
+    return buf;
+  }
+
+  // Fast tail seek: decode only the final ~1.5s and reverse to grab exact last frame
+  try {
+    const tailBuf = await runFfmpegPng([
+      "-v",
+      "error",
+      "-sseof",
+      "-1.5",
+      "-i",
+      videoPath,
+      "-vf",
+      "reverse",
+      "-frames:v",
+      "1",
+      "-f",
+      "image2pipe",
+      "-vcodec",
+      "png",
+      "pipe:1",
+    ]);
+    if (isValidPngBuffer(tailBuf)) {
+      return tailBuf;
+    }
+  } catch {
+    // Fall back to full-stream reverse for very short or non-seekable clips
+  }
+
+  const fullBuf = await runFfmpegPng([
+    "-v",
+    "error",
+    "-i",
+    videoPath,
+    "-vf",
+    "reverse",
+    "-frames:v",
+    "1",
+    "-f",
+    "image2pipe",
+    "-vcodec",
+    "png",
+    "pipe:1",
+  ]);
+  if (!isValidPngBuffer(fullBuf)) {
+    throw new Error("无法从视频中提取尾帧");
+  }
+  return fullBuf;
+}
+
+async function resolveLocalMediaFile(
+  comfyUrl: string,
+  desc: MediaSourceDescriptor
+): Promise<ResolvedLocalMedia> {
+  if (desc.assetId) {
+    const asset = getAssetById(desc.assetId);
+    if (asset) {
+      const filePath = getAssetFilePath(asset);
+      if (fs.existsSync(filePath)) {
+        return {
+          filePath,
+          filename: asset.filename,
+          mimeType: asset.mimeType,
+          sha256: asset.sha256,
+        };
+      }
+    }
+    const outputCandidate = getOutputFilePath(`${desc.assetId}.mp4`);
+    if (fs.existsSync(outputCandidate)) {
+      return {
+        filePath: outputCandidate,
+        filename: path.basename(outputCandidate),
+        mimeType: "video/mp4",
+      };
+    }
+  }
+
+  if (desc.url) {
+    if (desc.url.startsWith("/media/outputs/")) {
+      const rawName = decodeURIComponent(
+        desc.url.slice("/media/outputs/".length).split("?")[0]
+      );
+      const outputPath = getOutputFilePath(rawName);
+      if (fs.existsSync(outputPath)) {
+        return {
+          filePath: outputPath,
+          filename: path.basename(outputPath),
+          mimeType: "video/mp4",
+        };
+      }
+    } else if (desc.url.startsWith("/media/assets/")) {
+      const rawName = decodeURIComponent(
+        desc.url.slice("/media/assets/".length).split("?")[0]
+      );
+      const assetPath = path.join(ASSETS_DIR, path.basename(rawName));
+      if (fs.existsSync(assetPath)) {
+        return {
+          filePath: assetPath,
+          filename: path.basename(assetPath),
+          mimeType:
+            desc.kind === "video"
+              ? "video/mp4"
+              : desc.kind === "audio"
+                ? "audio/wav"
+                : "image/png",
+        };
+      }
+    } else if (desc.url.startsWith("/api/comfy/view?")) {
+      const queryStr = desc.url.slice("/api/comfy/view?".length);
+      const res = await fetch(`${comfyUrl}/view?${queryStr}`, {
+        signal: AbortSignal.timeout(120000),
+      });
+      if (!res.ok) {
+        throw new Error(`从 ComfyUI 获取视频失败: HTTP ${res.status}`);
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      const tmpPath = path.join(
+        os.tmpdir(),
+        `mmd_view_${Date.now()}_${crypto.randomBytes(4).toString("hex")}.mp4`
+      );
+      fs.writeFileSync(tmpPath, buf);
+      return {
+        filePath: tmpPath,
+        filename: path.basename(tmpPath),
+        mimeType: res.headers.get("content-type") || "video/mp4",
+        cleanup: () => {
+          fs.rmSync(tmpPath, { force: true });
+        },
+      };
+    }
+  }
+
+  if (desc.comfyRelPath) {
+    const normalized = desc.comfyRelPath.replaceAll("\\", "/").replace(/^\/+/, "");
+    const slashIdx = normalized.lastIndexOf("/");
+    const subfolder = slashIdx === -1 ? "" : normalized.slice(0, slashIdx);
+    const filename = slashIdx === -1 ? normalized : normalized.slice(slashIdx + 1);
+    const query = new URLSearchParams({ filename, subfolder, type: "input" });
+    const res = await fetch(`${comfyUrl}/view?${query.toString()}`, {
+      signal: AbortSignal.timeout(120000),
+    });
+    if (!res.ok) {
+      throw new Error(`从 ComfyUI 读取输入视频失败: HTTP ${res.status}`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    const ext = path.extname(filename) || ".mp4";
+    const tmpPath = path.join(
+      os.tmpdir(),
+      `mmd_input_${Date.now()}_${crypto.randomBytes(4).toString("hex")}${ext}`
+    );
+    fs.writeFileSync(tmpPath, buf);
+    return {
+      filePath: tmpPath,
+      filename,
+      mimeType: res.headers.get("content-type") || "video/mp4",
+      cleanup: () => {
+        fs.rmSync(tmpPath, { force: true });
+      },
+    };
+  }
+
+  throw new Error(
+    `本地素材不存在: ${desc.name || desc.assetId || desc.url || "unknown"}`
+  );
+}
+
 async function ensureDescriptorUploaded(
   comfyUrl: string,
   desc: MediaSourceDescriptor
@@ -194,54 +425,91 @@ async function ensureDescriptorUploaded(
   if (desc.comfyRelPath) {
     return desc.comfyRelPath;
   }
-  if (!desc.assetId) {
-    throw new Error("媒体源缺少 assetId 或 comfyRelPath");
-  }
-  const asset = getAssetById(desc.assetId);
-  if (!asset) {
-    throw new Error(`本地素材不存在: ${desc.assetId}`);
-  }
-  if (asset.comfyRelPath) {
-    return asset.comfyRelPath;
+  if (desc.assetId) {
+    const existingAsset = getAssetById(desc.assetId);
+    if (existingAsset?.comfyRelPath) {
+      return existingAsset.comfyRelPath;
+    }
   }
 
-  const cacheKey = `${comfyUrl}::${asset.sha256}::${desc.kind}`;
-  const cached = uploadedCache.get(cacheKey);
-  if (cached) {
-    return cached;
+  const local = await resolveLocalMediaFile(comfyUrl, desc);
+  try {
+    const buffer = fs.readFileSync(local.filePath);
+    const sha256 =
+      local.sha256 ||
+      crypto.createHash("sha256").update(buffer).digest("hex");
+    const cacheKey = `${comfyUrl}::${sha256}::${desc.kind}`;
+    const cached = uploadedCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    let relPath: string;
+    if (desc.kind === "image") {
+      relPath = await uploadImageToComfy(
+        comfyUrl,
+        buffer,
+        local.filename,
+        local.mimeType
+      );
+    } else if (desc.kind === "video") {
+      relPath = await uploadChunkedToComfy(
+        comfyUrl,
+        "/minimax/director/upload_chunk",
+        buffer,
+        local.filename,
+        local.mimeType
+      );
+    } else {
+      relPath = await uploadChunkedToComfy(
+        comfyUrl,
+        "/minimax/director/prepare_reference_audio_chunk",
+        buffer,
+        local.filename,
+        local.mimeType
+      );
+    }
+
+    uploadedCache.set(cacheKey, relPath);
+    return relPath;
+  } finally {
+    local.cleanup?.();
   }
+}
 
-  const filePath = getAssetFilePath(asset);
-  const buffer = fs.readFileSync(filePath);
-  let relPath: string;
-
-  if (desc.kind === "image") {
-    relPath = await uploadImageToComfy(
+async function ensureFrameImageUploaded(
+  comfyUrl: string,
+  desc: MediaSourceDescriptor,
+  defaultVideoPos: "first" | "last"
+): Promise<string> {
+  if (desc.kind !== "video") {
+    return ensureDescriptorUploaded(comfyUrl, desc);
+  }
+  const position = desc.framePosition || defaultVideoPos;
+  const local = await resolveLocalMediaFile(comfyUrl, desc);
+  try {
+    const pngBuf = await extractVideoFramePng(local.filePath, position);
+    const pngSha = crypto.createHash("sha256").update(pngBuf).digest("hex");
+    const cacheKey = `${comfyUrl}::${pngSha}::image`;
+    const cached = uploadedCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    const stem = path
+      .basename(local.filename, path.extname(local.filename))
+      .replace(/[^a-zA-Z0-9_-]/g, "_")
+      .slice(0, 40);
+    const relPath = await uploadImageToComfy(
       comfyUrl,
-      buffer,
-      asset.filename,
-      asset.mimeType
+      pngBuf,
+      `${stem || "video"}_${position}_${pngSha.slice(0, 8)}.png`,
+      "image/png"
     );
-  } else if (desc.kind === "video") {
-    relPath = await uploadChunkedToComfy(
-      comfyUrl,
-      "/minimax/director/upload_chunk",
-      buffer,
-      asset.filename,
-      asset.mimeType
-    );
-  } else {
-    relPath = await uploadChunkedToComfy(
-      comfyUrl,
-      "/minimax/director/prepare_reference_audio_chunk",
-      buffer,
-      asset.filename,
-      asset.mimeType
-    );
+    uploadedCache.set(cacheKey, relPath);
+    return relPath;
+  } finally {
+    local.cleanup?.();
   }
-
-  uploadedCache.set(cacheKey, relPath);
-  return relPath;
 }
 
 export type JobListener = (job: GenerationJob) => void;
@@ -391,6 +659,7 @@ class ComfyJobManager {
       this.updateJob(jobId, {
         status: "running",
         stage: "加载模型",
+        startedAt: job.startedAt ?? Date.now(),
         progress: Math.max(job.progress, 0.05),
       });
     } else if (type === "executing") {
@@ -479,7 +748,11 @@ class ComfyJobManager {
         Record<
           string,
           {
-            status?: { status_str?: string; completed?: boolean };
+            status?: {
+              status_str?: string;
+              completed?: boolean;
+              messages?: Array<[string, Record<string, unknown>]>;
+            };
             outputs?: Record<
               string,
               {
@@ -519,6 +792,42 @@ class ComfyJobManager {
 
       if (entry.status?.completed && output?.filename) {
         this.stopPolling(jobId);
+        const finishedAt = Date.now();
+        let elapsedSec: number | undefined;
+        const messages = entry.status?.messages;
+        if (Array.isArray(messages)) {
+          let execStartTs: number | undefined;
+          let execSuccessTs: number | undefined;
+          for (const msg of messages) {
+            if (!Array.isArray(msg) || msg.length < 2) continue;
+            const [eventName, payload] = msg;
+            const ts = Number(payload?.timestamp);
+            if (!Number.isFinite(ts)) continue;
+            if (eventName === "execution_start" && execStartTs === undefined) {
+              execStartTs = ts;
+            } else if (eventName === "execution_success") {
+              execSuccessTs = ts;
+            }
+          }
+          if (
+            execStartTs !== undefined &&
+            execSuccessTs !== undefined &&
+            execSuccessTs >= execStartTs
+          ) {
+            elapsedSec = Math.max(
+              0.1,
+              Number(((execSuccessTs - execStartTs) / 1000).toFixed(1))
+            );
+          }
+        }
+        if (elapsedSec === undefined) {
+          const startMs = job.startedAt ?? job.createdAt;
+          elapsedSec = Math.max(
+            0.1,
+            Number(((finishedAt - startMs) / 1000).toFixed(1))
+          );
+        }
+
         const viewParams = {
           filename: output.filename,
           subfolder: output.subfolder ?? "",
@@ -558,6 +867,7 @@ class ComfyJobManager {
           status: "completed",
           stage: "完成",
           progress: 1,
+          elapsedSec,
           outputUrl,
           outputAssetId,
           comfyViewParams: viewParams,
@@ -594,11 +904,17 @@ class ComfyJobManager {
     this.emit(initialJob);
 
     try {
+      if (
+        payload.startFrame?.kind === "video" ||
+        payload.endFrame?.kind === "video"
+      ) {
+        this.updateJob(jobId, { stage: "提取视频衔接帧" });
+      }
       const startImageFile = payload.startFrame
-        ? await ensureDescriptorUploaded(comfyUrl, payload.startFrame)
+        ? await ensureFrameImageUploaded(comfyUrl, payload.startFrame, "last")
         : undefined;
       const endImageFile = payload.endFrame
-        ? await ensureDescriptorUploaded(comfyUrl, payload.endFrame)
+        ? await ensureFrameImageUploaded(comfyUrl, payload.endFrame, "first")
         : undefined;
       const sourceVideoFile = payload.sourceVideo
         ? await ensureDescriptorUploaded(comfyUrl, payload.sourceVideo)

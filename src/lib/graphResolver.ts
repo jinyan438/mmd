@@ -29,6 +29,8 @@ export interface ResolvedDirectorInputs {
   combinedPrompt: string;
   startFrame: WiredRefItem | null;
   endFrame: WiredRefItem | null;
+  startFramePending: boolean;
+  endFramePending: boolean;
   refImages: WiredRefItem[];
   refVideos: WiredRefItem[];
   refAudios: WiredRefItem[];
@@ -120,7 +122,15 @@ export function isValidCanvasConnection(
     conn.targetHandle,
     "target"
   );
-  if (!sourceKind || !targetKind || sourceKind !== targetKind) {
+  const isVideoToFrame =
+    sourceKind === "video" &&
+    targetNode.type === "h3Director" &&
+    (conn.targetHandle === "startFrame" || conn.targetHandle === "endFrame");
+  if (
+    !sourceKind ||
+    !targetKind ||
+    (sourceKind !== targetKind && !isVideoToFrame)
+  ) {
     return false;
   }
 
@@ -170,16 +180,25 @@ function sortByOrder<T extends { sourceNodeId: string }>(
   });
 }
 
-function assetToDescriptor(asset: AssetRecord): MediaSourceDescriptor {
+function assetToDescriptor(
+  asset: AssetRecord,
+  extra?: Partial<MediaSourceDescriptor>
+): MediaSourceDescriptor {
   return {
     assetId: asset.id,
     comfyRelPath: asset.comfyRelPath,
+    url: asset.url,
     kind: asset.kind,
     name: asset.name,
+    ...extra,
   };
 }
 
-function extractVideoAssetFromNode(node: CanvasNode): {
+function extractVideoAssetFromNode(
+  node: CanvasNode,
+  nodes: CanvasNode[],
+  edges: CanvasEdge[]
+): {
   asset: AssetRecord | null;
   label: string;
 } {
@@ -196,7 +215,7 @@ function extractVideoAssetFromNode(node: CanvasNode): {
     return {
       label: d.label || "成片",
       asset: {
-        id: take.jobId,
+        id: take.outputAssetId || take.jobId,
         sha256: take.jobId,
         kind: "video",
         name: `${d.label || "成片"}.mp4`,
@@ -211,6 +230,23 @@ function extractVideoAssetFromNode(node: CanvasNode): {
       },
     };
   }
+  if (node.type === "h3Director") {
+    const d = node.data as DirectorNodeData;
+    const outEdge = edges.find(
+      (e) =>
+        e.source === node.id &&
+        nodes.some((n) => n.id === e.target && n.type === "videoOutput")
+    );
+    const outNode =
+      (outEdge ? nodes.find((n) => n.id === outEdge.target) : undefined) ??
+      nodes.find(
+        (n) =>
+          n.type === "videoOutput" &&
+          (n.data as VideoOutputNodeData).directorNodeId === node.id
+      );
+    if (!outNode) return { asset: null, label: d.label || "镜头" };
+    return extractVideoAssetFromNode(outNode, nodes, edges);
+  }
   return { asset: null, label: "" };
 }
 
@@ -218,6 +254,8 @@ export function inferTaskMode(
   inputs: {
     startFrame: WiredRefItem | null;
     endFrame: WiredRefItem | null;
+    startFramePending?: boolean;
+    endFramePending?: boolean;
     refImages: WiredRefItem[];
     refVideos: WiredRefItem[];
     refAudios: WiredRefItem[];
@@ -226,15 +264,17 @@ export function inferTaskMode(
 ): ResolvedTaskMode {
   if (manualMode !== "auto") return manualMode;
 
-  const hasEndpoint = Boolean(inputs.startFrame || inputs.endFrame);
+  const hasStart = Boolean(inputs.startFrame || inputs.startFramePending);
+  const hasEnd = Boolean(inputs.endFrame || inputs.endFramePending);
+  const hasEndpoint = hasStart || hasEnd;
   const hasRefs =
     inputs.refImages.length > 0 ||
     inputs.refVideos.length > 0 ||
     inputs.refAudios.length > 0;
 
   if (hasEndpoint && hasRefs) return "flr2v";
-  if ((inputs.startFrame && inputs.endFrame) || inputs.endFrame) return "fl2v";
-  if (inputs.startFrame) return "i2v";
+  if ((hasStart && hasEnd) || hasEnd) return "fl2v";
+  if (hasStart) return "i2v";
   if (hasRefs) return "r2v";
   return "t2v";
 }
@@ -251,6 +291,8 @@ export function resolveDirectorInputs(
   const upstreamPrompts: { nodeId: string; text: string }[] = [];
   let startFrame: WiredRefItem | null = null;
   let endFrame: WiredRefItem | null = null;
+  let startFramePending = false;
+  let endFramePending = false;
   const refImagesRaw: WiredRefItem[] = [];
   const refVideosRaw: WiredRefItem[] = [];
   const refAudiosRaw: WiredRefItem[] = [];
@@ -281,10 +323,38 @@ export function resolveDirectorInputs(
       else if (h === "endFrame") endFrame = item;
       else refImagesRaw.push(item);
     } else if (
-      h === "refVideos" &&
-      (src.type === "videoAsset" || src.type === "videoOutput")
+      (h === "startFrame" || h === "endFrame") &&
+      edge.sourceHandle !== "audio" &&
+      (src.type === "videoOutput" ||
+        src.type === "videoAsset" ||
+        src.type === "h3Director")
     ) {
-      const { asset, label } = extractVideoAssetFromNode(src);
+      const { asset, label } = extractVideoAssetFromNode(src, nodes, edges);
+      if (!asset) {
+        if (h === "startFrame") startFramePending = true;
+        else endFramePending = true;
+        continue;
+      }
+      const item: WiredRefItem = {
+        edgeId: edge.id,
+        sourceNodeId: src.id,
+        label,
+        asset,
+        descriptor: assetToDescriptor(asset, {
+          kind: "video",
+          framePosition: h === "endFrame" ? "first" : "last",
+        }),
+      };
+      if (h === "startFrame") startFrame = item;
+      else endFrame = item;
+    } else if (
+      h === "refVideos" &&
+      edge.sourceHandle !== "audio" &&
+      (src.type === "videoAsset" ||
+        src.type === "videoOutput" ||
+        src.type === "h3Director")
+    ) {
+      const { asset, label } = extractVideoAssetFromNode(src, nodes, edges);
       if (!asset) continue;
       refVideosRaw.push({
         edgeId: edge.id,
@@ -333,7 +403,15 @@ export function resolveDirectorInputs(
     .join("\n\n");
 
   const resolvedMode = inferTaskMode(
-    { startFrame, endFrame, refImages, refVideos, refAudios },
+    {
+      startFrame,
+      endFrame,
+      startFramePending,
+      endFramePending,
+      refImages,
+      refVideos,
+      refAudios,
+    },
     data.taskMode
   );
 
@@ -342,6 +420,8 @@ export function resolveDirectorInputs(
     combinedPrompt,
     startFrame,
     endFrame,
+    startFramePending,
+    endFramePending,
     refImages,
     refVideos,
     refAudios,

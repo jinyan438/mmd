@@ -696,6 +696,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const d = director.data as DirectorNodeData;
     const resolved = resolveDirectorInputs(director, nodes, edges);
 
+    if (resolved.startFramePending || resolved.endFramePending) {
+      throw new Error("上游视频尚未生成完成，请先生成上一段视频后再续写");
+    }
+
     const isVideoEdit =
       resolved.resolvedMode === "v2v" || resolved.resolvedMode === "rv2v";
     const sourceVideo = isVideoEdit
@@ -766,13 +770,26 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     ) {
       const director = get().nodes.find((n) => n.id === job.nodeId);
       const directorData = director?.data as DirectorNodeData | undefined;
+      const elapsedSec =
+        typeof job.elapsedSec === "number" && Number.isFinite(job.elapsedSec)
+          ? job.elapsedSec
+          : Math.max(
+              0.1,
+              Number(
+                ((Date.now() - (job.startedAt ?? job.createdAt)) / 1000).toFixed(
+                  1
+                )
+              )
+            );
       const take: TakeRecord = {
         id: uid("take"),
         jobId: job.id,
+        outputAssetId: job.outputAssetId,
         url: job.outputUrl,
         taskType: job.taskType,
         seed: job.seed,
         durationSec: job.durationSec,
+        elapsedSec,
         frameCount: job.frameCount,
         width: job.width,
         height: job.height,
