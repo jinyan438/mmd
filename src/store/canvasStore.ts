@@ -8,7 +8,7 @@ import {
   type Viewport,
 } from "@xyflow/react";
 import { create } from "zustand";
-import { api } from "../lib/api";
+import { api, type LibrarySyncPayload } from "../lib/api";
 import {
   getHandlePortKind,
   isValidCanvasConnection,
@@ -16,11 +16,14 @@ import {
   resolveDirectorInputs,
 } from "../lib/graphResolver";
 import type {
+  AssetFolderRecord,
+  AssetLibraryCategory,
   AssetRecord,
   CanvasProject,
   CanvasProjectMeta,
   ComfyStatus,
   GenerationJob,
+  PromptAssetRecord,
   TakeRecord,
 } from "../shared/types";
 import {
@@ -201,11 +204,15 @@ interface CanvasState {
   viewport: Viewport;
 
   assets: AssetRecord[];
+  promptAssets: PromptAssetRecord[];
+  assetFolders: AssetFolderRecord[];
+  localAssetsPath: string;
   comfyStatus: ComfyStatus | null;
   jobsByNodeId: Record<string, GenerationJob>;
 
   settingsOpen: boolean;
   libraryOpen: boolean;
+  libraryCategory: AssetLibraryCategory;
   saving: boolean;
   initialized: boolean;
 
@@ -214,11 +221,41 @@ interface CanvasState {
 
   initWorkspace: () => Promise<void>;
   refreshStatus: () => Promise<void>;
+  refreshLibrary: () => Promise<void>;
+  applyLibrarySync: (payload: LibrarySyncPayload) => void;
   refreshAssets: () => Promise<void>;
+  refreshPromptAssets: () => Promise<void>;
   refreshProjects: () => Promise<void>;
 
+  updateAssetMetadata: (
+    assetId: string,
+    patch: { name?: string; boundPrompt?: string; folderId?: string | null }
+  ) => Promise<AssetRecord>;
+  deleteAsset: (assetId: string) => Promise<void>;
+  createAssetFolder: (
+    category: AssetLibraryCategory,
+    name: string,
+    parentId?: string | null
+  ) => Promise<AssetFolderRecord>;
+  updateAssetFolder: (
+    id: string,
+    patch: { name?: string; parentId?: string | null }
+  ) => Promise<AssetFolderRecord>;
+  deleteAssetFolder: (id: string) => Promise<void>;
+  createPromptAsset: (
+    name: string,
+    content: string,
+    folderId?: string | null
+  ) => Promise<PromptAssetRecord>;
+  updatePromptAsset: (
+    id: string,
+    patch: { name?: string; content?: string; folderId?: string | null }
+  ) => Promise<PromptAssetRecord>;
+  deletePromptAsset: (id: string) => Promise<void>;
+
   setSettingsOpen: (open: boolean) => void;
-  setLibraryOpen: (open: boolean) => void;
+  setLibraryOpen: (open: boolean, category?: AssetLibraryCategory) => void;
+  setLibraryCategory: (category: AssetLibraryCategory) => void;
 
   setViewport: (vp: Viewport) => void;
   onNodesChange: (changes: NodeChange<CanvasNode>[]) => void;
@@ -236,6 +273,10 @@ interface CanvasState {
   ) => string;
   addAssetNode: (
     asset: AssetRecord,
+    position: { x: number; y: number }
+  ) => string;
+  addPromptAssetNode: (
+    promptAsset: PromptAssetRecord,
     position: { x: number; y: number }
   ) => string;
   updateNodeData: (nodeId: string, patch: Record<string, unknown>) => void;
@@ -315,6 +356,58 @@ function appendTakeToDirectorNode(
   });
 }
 
+function reconcileNodesWithAssets(
+  nodes: CanvasNode[],
+  assets: AssetRecord[]
+): { nodes: CanvasNode[]; changed: boolean } {
+  if (!assets.length || !nodes.length) return { nodes, changed: false };
+  const byId = new Map(assets.map((a) => [a.id, a]));
+  const bySha = new Map(assets.map((a) => [a.sha256, a]));
+  let changed = false;
+
+  const nextNodes = nodes.map((n) => {
+    if (
+      n.type !== "imageAsset" &&
+      n.type !== "videoAsset" &&
+      n.type !== "audioAsset"
+    ) {
+      return n;
+    }
+    const d = n.data as {
+      label: string;
+      asset: AssetRecord | null;
+      boundPrompt?: string;
+    };
+    if (!d.asset || d.asset.id.startsWith("comfy_")) return n;
+    const latest = byId.get(d.asset.id) ?? bySha.get(d.asset.sha256);
+    if (!latest) return n;
+
+    const needsUpdate =
+      latest.url !== d.asset.url ||
+      latest.filename !== d.asset.filename ||
+      latest.name !== d.asset.name ||
+      (latest.folderId ?? null) !== (d.asset.folderId ?? null) ||
+      (latest.boundPrompt ?? "") !== (d.asset.boundPrompt ?? "");
+    if (!needsUpdate) return n;
+
+    changed = true;
+    const labelShouldFollow = d.label === d.asset.name;
+    return {
+      ...n,
+      data: {
+        ...d,
+        asset: latest,
+        ...(labelShouldFollow ? { label: latest.name } : {}),
+        ...(typeof d.boundPrompt !== "string" && latest.boundPrompt
+          ? { boundPrompt: latest.boundPrompt }
+          : {}),
+      },
+    } as CanvasNode;
+  });
+
+  return { nodes: changed ? nextNodes : nodes, changed };
+}
+
 export const useCanvasStore = create<CanvasState>((set, get) => ({
   projectId: "default",
   projectName: "默认导演台",
@@ -324,11 +417,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   viewport: { x: 80, y: 60, zoom: 0.9 },
 
   assets: [],
+  promptAssets: [],
+  assetFolders: [],
+  localAssetsPath: "",
   comfyStatus: null,
   jobsByNodeId: {},
 
   settingsOpen: false,
   libraryOpen: false,
+  libraryCategory: "image",
   saving: false,
   initialized: false,
 
@@ -337,9 +434,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   initWorkspace: async () => {
     try {
-      const [projRes, assetRes, status] = await Promise.all([
+      const [projRes, libRes, status] = await Promise.all([
         api.listProjects(),
-        api.listAssets(),
+        api.getLibrary().catch(() => ({
+          assets: [],
+          promptAssets: [],
+          folders: [],
+          localPath: "",
+        })),
         api.getComfyStatus(),
       ]);
 
@@ -368,18 +470,22 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         (activeProject.nodes as CanvasNode[]) || createStarterNodes(),
         (activeProject.edges as CanvasEdge[]) || []
       );
+      const reconciled = reconcileNodesWithAssets(merged.nodes, libRes.assets);
       set({
         projectId: activeProject.id,
         projectName: activeProject.name,
         projects: nextList,
-        nodes: merged.nodes,
+        nodes: reconciled.nodes,
         edges: merged.edges,
         viewport: activeProject.viewport ?? { x: 80, y: 60, zoom: 0.9 },
-        assets: assetRes.assets,
+        assets: libRes.assets,
+        promptAssets: libRes.promptAssets,
+        assetFolders: libRes.folders,
+        localAssetsPath: libRes.localPath || "",
         comfyStatus: status,
         initialized: true,
       });
-      if (merged.migrated) {
+      if (merged.migrated || reconciled.changed) {
         scheduleProjectSave(get);
       }
     } catch {
@@ -392,9 +498,133 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({ comfyStatus: status });
   },
 
+  applyLibrarySync: (payload) => {
+    let nodesChanged = false;
+    set((state) => {
+      const reconciled = reconcileNodesWithAssets(state.nodes, payload.assets);
+      nodesChanged = reconciled.changed;
+      return {
+        assets: payload.assets,
+        promptAssets: payload.promptAssets,
+        assetFolders: payload.folders,
+        ...(payload.localPath ? { localAssetsPath: payload.localPath } : {}),
+        ...(reconciled.changed ? { nodes: reconciled.nodes } : {}),
+      };
+    });
+    if (nodesChanged) {
+      scheduleProjectSave(get);
+    }
+  },
+
+  refreshLibrary: async () => {
+    const lib = await api.getLibrary();
+    get().applyLibrarySync(lib);
+  },
+
   refreshAssets: async () => {
-    const res = await api.listAssets();
-    set({ assets: res.assets });
+    await get().refreshLibrary();
+  },
+
+  refreshPromptAssets: async () => {
+    await get().refreshLibrary();
+  },
+
+  updateAssetMetadata: async (assetId, patch) => {
+    const updated = await api.updateAsset(assetId, patch);
+    let nodesChanged = false;
+    set((state) => {
+      const nextAssets = state.assets.map((a) =>
+        a.id === assetId ? updated : a
+      );
+      const nextNodes = state.nodes.map((n) => {
+        if (
+          n.type !== "imageAsset" &&
+          n.type !== "videoAsset" &&
+          n.type !== "audioAsset"
+        ) {
+          return n;
+        }
+        const d = n.data as {
+          label: string;
+          asset: AssetRecord | null;
+          boundPrompt?: string;
+        };
+        if (d.asset?.id !== assetId) return n;
+        nodesChanged = true;
+        return {
+          ...n,
+          data: {
+            ...d,
+            asset: updated,
+            ...(patch.boundPrompt !== undefined
+              ? { boundPrompt: updated.boundPrompt || "" }
+              : {}),
+            ...(patch.name !== undefined && d.label === d.asset.name
+              ? { label: updated.name }
+              : {}),
+          },
+        } as CanvasNode;
+      });
+      return {
+        assets: nextAssets,
+        ...(nodesChanged ? { nodes: nextNodes } : {}),
+      };
+    });
+    if (nodesChanged) {
+      scheduleProjectSave(get);
+    }
+    return updated;
+  },
+
+  deleteAsset: async (assetId) => {
+    await api.deleteAsset(assetId);
+    set((state) => ({
+      assets: state.assets.filter((a) => a.id !== assetId),
+    }));
+  },
+
+  createAssetFolder: async (category, name, parentId) => {
+    const created = await api.createAssetFolder({
+      category,
+      name,
+      parentId: parentId ?? null,
+    });
+    await get().refreshLibrary();
+    return created;
+  },
+
+  updateAssetFolder: async (id, patch) => {
+    const updated = await api.updateAssetFolder(id, patch);
+    await get().refreshLibrary();
+    return updated;
+  },
+
+  deleteAssetFolder: async (id) => {
+    await api.deleteAssetFolder(id);
+    await get().refreshLibrary();
+  },
+
+  createPromptAsset: async (name, content, folderId) => {
+    const created = await api.createPromptAsset({ name, content, folderId });
+    set((state) => ({
+      promptAssets: [created, ...state.promptAssets],
+    }));
+    return created;
+  },
+
+  updatePromptAsset: async (id, patch) => {
+    const updated = await api.updatePromptAsset(id, patch);
+    set((state) => ({
+      promptAssets: state.promptAssets.map((p) => (p.id === id ? updated : p)),
+    }));
+    return updated;
+  },
+
+  deletePromptAsset: async (id) => {
+    await api.deletePromptAsset(id);
+    set((state) => ({
+      promptAssets: state.promptAssets.filter((p) => p.id !== id),
+    }));
   },
 
   refreshProjects: async () => {
@@ -403,7 +633,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   setSettingsOpen: (open) => set({ settingsOpen: open }),
-  setLibraryOpen: (open) => set({ libraryOpen: open }),
+  setLibraryOpen: (open, category) =>
+    set((state) => ({
+      libraryOpen: open,
+      libraryCategory: category ?? state.libraryCategory,
+    })),
+  setLibraryCategory: (category) => set({ libraryCategory: category }),
 
   setViewport: (viewport) => {
     set({ viewport });
@@ -503,11 +738,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     let data: Record<string, unknown>;
 
     if (type === "imageAsset") {
-      data = { label: "图片素材", asset: null, ...partialData };
+      data = { label: "图片资产", asset: null, boundPrompt: "", ...partialData };
     } else if (type === "videoAsset") {
-      data = { label: "视频素材", asset: null, ...partialData };
+      data = { label: "视频资产", asset: null, boundPrompt: "", ...partialData };
     } else if (type === "audioAsset") {
-      data = { label: "音频素材", asset: null, ...partialData };
+      data = { label: "音频资产", asset: null, boundPrompt: "", ...partialData };
     } else if (type === "promptNote") {
       data = { label: "提示词", text: "", ...partialData };
     } else if (type === "videoOutput") {
@@ -560,6 +795,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     return get().addNode(type, position, {
       label: asset.name,
       asset,
+      boundPrompt: asset.boundPrompt || "",
+    });
+  },
+
+  addPromptAssetNode: (promptAsset, position) => {
+    return get().addNode("promptNote", position, {
+      label: promptAsset.name,
+      text: promptAsset.content,
     });
   },
 

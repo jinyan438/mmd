@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -24,21 +25,37 @@ import {
   listComfyInputMedia,
 } from "./comfyBridge.ts";
 import {
+  CATEGORY_DIRS,
+  createAssetFolder,
+  createPromptAsset,
+  deleteAsset,
+  deleteAssetFolder,
   deleteProject,
+  deletePromptAsset,
+  ensureAssetLibraryReady,
+  getLibrarySnapshot,
   getProject,
   inferMediaKind,
+  listAssetFolders,
   listAssets,
   listProjects,
+  listPromptAssets,
   saveProject,
   saveUploadedAsset,
+  updateAsset,
+  updateAssetFolder,
+  updatePromptAsset,
+  watchAssetLibrary,
 } from "./storage.ts";
 import type {
+  AssetLibraryCategory,
   CanvasProject,
   GenerateJobPayload,
   MediaKind,
 } from "../src/shared/types.ts";
 
 ensureDataDirs();
+ensureAssetLibraryReady();
 
 const app = express();
 app.use(cors());
@@ -153,8 +170,133 @@ app.get("/api/comfy/view", async (req, res) => {
   }
 });
 
+app.get("/api/library", (_req, res) => {
+  res.json(getLibrarySnapshot(true));
+});
+
+app.post("/api/assets/open-folder", (req, res) => {
+  const category = req.body?.category as AssetLibraryCategory | undefined;
+  const sub =
+    category && CATEGORY_DIRS[category]
+      ? path.join(ASSETS_DIR, CATEGORY_DIRS[category])
+      : ASSETS_DIR;
+  const targetDir = fs.existsSync(sub) ? sub : ASSETS_DIR;
+  try {
+    if (process.platform === "win32") {
+      execFile("explorer.exe", [targetDir], { windowsHide: false }, () => {});
+    } else if (process.platform === "darwin") {
+      execFile("open", [targetDir], () => {});
+    } else {
+      execFile("xdg-open", [targetDir], () => {});
+    }
+    res.json({ ok: true, path: targetDir });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
 app.get("/api/assets", (_req, res) => {
   res.json({ assets: listAssets() });
+});
+
+app.patch("/api/assets/:id", (req, res) => {
+  const updated = updateAsset(req.params.id, {
+    name: typeof req.body?.name === "string" ? req.body.name : undefined,
+    boundPrompt:
+      typeof req.body?.boundPrompt === "string"
+        ? req.body.boundPrompt
+        : undefined,
+    folderId:
+      req.body?.folderId === null || typeof req.body?.folderId === "string"
+        ? req.body.folderId
+        : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({ error: "资产不存在" });
+    return;
+  }
+  res.json({ asset: updated });
+});
+
+app.delete("/api/assets/:id", (req, res) => {
+  const ok = deleteAsset(req.params.id);
+  res.json({ ok });
+});
+
+app.get("/api/asset-folders", (_req, res) => {
+  res.json({ folders: listAssetFolders() });
+});
+
+app.post("/api/asset-folders", (req, res) => {
+  const category = String(req.body?.category || "image") as AssetLibraryCategory;
+  if (!["image", "video", "audio", "prompt"].includes(category)) {
+    res.status(400).json({ error: "无效的资产分类" });
+    return;
+  }
+  const name = String(req.body?.name || "新建文件夹");
+  const parentId =
+    req.body?.parentId === null || typeof req.body?.parentId === "string"
+      ? req.body.parentId
+      : null;
+  const folder = createAssetFolder(category, name, parentId);
+  res.json({ folder });
+});
+
+app.patch("/api/asset-folders/:id", (req, res) => {
+  const updated = updateAssetFolder(req.params.id, {
+    name: typeof req.body?.name === "string" ? req.body.name : undefined,
+    parentId:
+      req.body?.parentId === null || typeof req.body?.parentId === "string"
+        ? req.body.parentId
+        : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({ error: "文件夹不存在" });
+    return;
+  }
+  res.json({ folder: updated });
+});
+
+app.delete("/api/asset-folders/:id", (req, res) => {
+  const ok = deleteAssetFolder(req.params.id);
+  res.json({ ok });
+});
+
+app.get("/api/prompt-assets", (_req, res) => {
+  res.json({ promptAssets: listPromptAssets() });
+});
+
+app.post("/api/prompt-assets", (req, res) => {
+  const name = String(req.body?.name || "未命名提示词");
+  const content = String(req.body?.content || "");
+  const folderId =
+    typeof req.body?.folderId === "string" ? req.body.folderId : undefined;
+  const record = createPromptAsset(name, content, folderId);
+  res.json({ promptAsset: record });
+});
+
+app.patch("/api/prompt-assets/:id", (req, res) => {
+  const updated = updatePromptAsset(req.params.id, {
+    name: typeof req.body?.name === "string" ? req.body.name : undefined,
+    content:
+      typeof req.body?.content === "string" ? req.body.content : undefined,
+    folderId:
+      req.body?.folderId === null || typeof req.body?.folderId === "string"
+        ? req.body.folderId
+        : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({ error: "提示词资产不存在" });
+    return;
+  }
+  res.json({ promptAsset: updated });
+});
+
+app.delete("/api/prompt-assets/:id", (req, res) => {
+  const ok = deletePromptAsset(req.params.id);
+  res.json({ ok });
 });
 
 app.post("/api/assets/upload", upload.single("file"), (req, res) => {
@@ -168,6 +310,10 @@ app.post("/api/assets/upload", upload.single("file"), (req, res) => {
   const durationSec = req.body?.durationSec
     ? Number(req.body.durationSec)
     : undefined;
+  const folderId =
+    typeof req.body?.folderId === "string" && req.body.folderId.trim()
+      ? req.body.folderId.trim()
+      : undefined;
   const originalName = Buffer.from(req.file.originalname, "latin1").toString(
     "utf8"
   );
@@ -176,7 +322,7 @@ app.post("/api/assets/upload", upload.single("file"), (req, res) => {
     originalName,
     req.file.mimetype,
     kind,
-    { width, height, durationSec }
+    { width, height, durationSec, folderId }
   );
   res.json({ asset: record });
 });
@@ -278,6 +424,15 @@ wss.on("connection", (ws) => {
 
 jobManager.subscribe((job) => {
   const payload = JSON.stringify({ type: "job:update", job });
+  for (const client of wss.clients) {
+    if (client.readyState === client.OPEN) {
+      client.send(payload);
+    }
+  }
+});
+
+watchAssetLibrary((snapshot) => {
+  const payload = JSON.stringify({ type: "library:sync", ...snapshot });
   for (const client of wss.clients) {
     if (client.readyState === client.OPEN) {
       client.send(payload);

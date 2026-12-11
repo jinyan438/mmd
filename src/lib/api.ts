@@ -1,5 +1,7 @@
 import type {
   AppSettings,
+  AssetFolderRecord,
+  AssetLibraryCategory,
   AssetRecord,
   CanvasProject,
   CanvasProjectMeta,
@@ -8,6 +10,7 @@ import type {
   GenerateJobPayload,
   GenerationJob,
   MediaKind,
+  PromptAssetRecord,
   WorkflowSummary,
 } from "../shared/types";
 
@@ -65,17 +68,133 @@ export const api = {
       { method: "POST" }
     ),
 
+  getLibrary: () =>
+    req<{
+      assets: AssetRecord[];
+      promptAssets: PromptAssetRecord[];
+      folders: AssetFolderRecord[];
+      localPath: string;
+    }>("/api/library"),
+
+  openLocalAssetsFolder: (category?: AssetLibraryCategory) =>
+    req<{ ok: boolean; path: string }>("/api/assets/open-folder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ category }),
+    }),
+
   listAssets: () => req<{ assets: AssetRecord[] }>("/api/assets"),
+
+  updateAsset: async (
+    id: string,
+    patch: { name?: string; boundPrompt?: string; folderId?: string | null }
+  ): Promise<AssetRecord> => {
+    const res = await req<{ asset: AssetRecord }>(
+      `/api/assets/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      }
+    );
+    return res.asset;
+  },
+
+  deleteAsset: (id: string) =>
+    req<{ ok: boolean }>(`/api/assets/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  listAssetFolders: () =>
+    req<{ folders: AssetFolderRecord[] }>("/api/asset-folders"),
+
+  createAssetFolder: async (payload: {
+    category: AssetLibraryCategory;
+    name: string;
+    parentId?: string | null;
+  }): Promise<AssetFolderRecord> => {
+    const res = await req<{ folder: AssetFolderRecord }>("/api/asset-folders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return res.folder;
+  },
+
+  updateAssetFolder: async (
+    id: string,
+    patch: { name?: string; parentId?: string | null }
+  ): Promise<AssetFolderRecord> => {
+    const res = await req<{ folder: AssetFolderRecord }>(
+      `/api/asset-folders/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      }
+    );
+    return res.folder;
+  },
+
+  deleteAssetFolder: (id: string) =>
+    req<{ ok: boolean }>(`/api/asset-folders/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  listPromptAssets: () =>
+    req<{ promptAssets: PromptAssetRecord[] }>("/api/prompt-assets"),
+
+  createPromptAsset: async (payload: {
+    name: string;
+    content: string;
+    folderId?: string | null;
+  }): Promise<PromptAssetRecord> => {
+    const res = await req<{ promptAsset: PromptAssetRecord }>(
+      "/api/prompt-assets",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.promptAsset;
+  },
+
+  updatePromptAsset: async (
+    id: string,
+    patch: { name?: string; content?: string; folderId?: string | null }
+  ): Promise<PromptAssetRecord> => {
+    const res = await req<{ promptAsset: PromptAssetRecord }>(
+      `/api/prompt-assets/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      }
+    );
+    return res.promptAsset;
+  },
+
+  deletePromptAsset: (id: string) =>
+    req<{ ok: boolean }>(`/api/prompt-assets/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 
   uploadAsset: async (
     file: File,
-    meta?: { width?: number; height?: number; durationSec?: number }
+    meta?: {
+      width?: number;
+      height?: number;
+      durationSec?: number;
+      folderId?: string;
+    }
   ): Promise<AssetRecord> => {
     const form = new FormData();
     form.append("file", file);
     if (meta?.width) form.append("width", String(meta.width));
     if (meta?.height) form.append("height", String(meta.height));
     if (meta?.durationSec) form.append("durationSec", String(meta.durationSec));
+    if (meta?.folderId) form.append("folderId", meta.folderId);
     const res = await req<{ asset: AssetRecord }>("/api/assets/upload", {
       method: "POST",
       body: form,
@@ -127,9 +246,17 @@ export const api = {
     }),
 };
 
+export interface LibrarySyncPayload {
+  assets: AssetRecord[];
+  promptAssets: PromptAssetRecord[];
+  folders: AssetFolderRecord[];
+  localPath?: string;
+}
+
 export function subscribeJobEvents(
   onInit: (jobs: GenerationJob[]) => void,
-  onUpdate: (job: GenerationJob) => void
+  onUpdate: (job: GenerationJob) => void,
+  onLibrarySync?: (payload: LibrarySyncPayload) => void
 ): () => void {
   let ws: WebSocket | null = null;
   let closed = false;
@@ -145,11 +272,27 @@ export function subscribeJobEvents(
           type?: string;
           jobs?: GenerationJob[];
           job?: GenerationJob;
+          assets?: AssetRecord[];
+          promptAssets?: PromptAssetRecord[];
+          folders?: AssetFolderRecord[];
+          localPath?: string;
         };
         if (msg.type === "jobs:init" && Array.isArray(msg.jobs)) {
           onInit(msg.jobs);
         } else if (msg.type === "job:update" && msg.job) {
           onUpdate(msg.job);
+        } else if (
+          msg.type === "library:sync" &&
+          Array.isArray(msg.assets) &&
+          Array.isArray(msg.promptAssets) &&
+          Array.isArray(msg.folders)
+        ) {
+          onLibrarySync?.({
+            assets: msg.assets,
+            promptAssets: msg.promptAssets,
+            folders: msg.folders,
+            localPath: msg.localPath,
+          });
         }
       } catch {
         // ignore

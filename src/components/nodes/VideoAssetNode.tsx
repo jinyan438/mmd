@@ -1,11 +1,12 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Film, FolderOpen, Scissors, Trash2, Upload } from "lucide-react";
+import { Film, FolderOpen, Scissors, Sparkles, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { extractVideoFrame, probeFileMetadata } from "../../lib/frameExtract";
 import { PORT_COLORS } from "../../lib/graphResolver";
 import { useCanvasStore } from "../../store/canvasStore";
 import type { VideoAssetNodeData } from "../../types/canvas";
+import { AssetPromptPanel } from "./AssetPromptPanel";
 import { NodeShell, ToolbarButton, ToolbarDivider } from "./NodeShell";
 
 export function VideoAssetNode({ id, data, selected }: NodeProps) {
@@ -25,7 +26,11 @@ export function VideoAssetNode({ id, data, selected }: NodeProps) {
   const handleFile = async (file: File) => {
     const meta = await probeFileMetadata(file);
     const asset = await api.uploadAsset(file, meta);
-    updateNodeData(id, { asset, label: asset.name });
+    updateNodeData(id, {
+      asset,
+      label: asset.name,
+      boundPrompt: asset.boundPrompt || "",
+    });
     void refreshAssets();
   };
 
@@ -50,6 +55,11 @@ export function VideoAssetNode({ id, data, selected }: NodeProps) {
   };
 
   const asset = nodeData.asset;
+  const boundPrompt =
+    typeof nodeData.boundPrompt === "string"
+      ? nodeData.boundPrompt
+      : asset?.boundPrompt || "";
+  const hasBoundPrompt = Boolean(boundPrompt.trim());
   const metaText = asset
     ? [
         asset.width && asset.height ? `${asset.width}×${asset.height}` : "",
@@ -98,11 +108,11 @@ export function VideoAssetNode({ id, data, selected }: NodeProps) {
             <span>{asset ? "替换视频" : "上传"}</span>
           </ToolbarButton>
           <ToolbarButton
-            onClick={() => setLibraryOpen(true)}
-            title="打开素材库"
+            onClick={() => setLibraryOpen(true, "video")}
+            title="打开视频资产库"
           >
             <FolderOpen className="h-3.5 w-3.5" />
-            <span>素材库</span>
+            <span>资产库</span>
           </ToolbarButton>
           <ToolbarDivider />
           <ToolbarButton
@@ -132,28 +142,49 @@ export function VideoAssetNode({ id, data, selected }: NodeProps) {
           />
         </>
       }
+      bottomPanel={
+        selected ? (
+          <AssetPromptPanel
+            nodeId={id}
+            asset={asset}
+            boundPrompt={boundPrompt}
+            tagHint="<Video N>"
+          />
+        ) : undefined
+      }
     >
       <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-2xl bg-[#131316]">
         {asset ? (
-          <video
-            ref={videoRef}
-            src={asset.url}
-            controls
-            playsInline
-            onPointerDown={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              if (rect.bottom - e.clientY <= 52) {
-                e.stopPropagation();
-              }
-            }}
-            onMouseDown={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              if (rect.bottom - e.clientY <= 52) {
-                e.stopPropagation();
-              }
-            }}
-            className="h-full w-full cursor-grab object-contain active:cursor-grabbing"
-          />
+          <>
+            <video
+              ref={videoRef}
+              src={asset.url}
+              controls
+              playsInline
+              onPointerDown={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (rect.bottom - e.clientY <= 52) {
+                  e.stopPropagation();
+                }
+              }}
+              onMouseDown={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (rect.bottom - e.clientY <= 52) {
+                  e.stopPropagation();
+                }
+              }}
+              className="h-full w-full cursor-grab object-contain active:cursor-grabbing"
+            />
+            {hasBoundPrompt && (
+              <div
+                className="pointer-events-none absolute top-2 right-2 left-2 flex items-center gap-1 rounded-lg bg-black/75 px-2 py-1 text-[10px] text-indigo-200 backdrop-blur-sm"
+                title={boundPrompt}
+              >
+                <Sparkles className="h-2.5 w-2.5 shrink-0 text-indigo-400" />
+                <span className="truncate">{boundPrompt}</span>
+              </div>
+            )}
+          </>
         ) : (
           <div className="flex items-center gap-4 text-xs text-zinc-400">
             <button
@@ -166,11 +197,11 @@ export function VideoAssetNode({ id, data, selected }: NodeProps) {
             </button>
             <button
               type="button"
-              onClick={() => setLibraryOpen(true)}
+              onClick={() => setLibraryOpen(true, "video")}
               className="nodrag flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-white/[0.06] hover:text-white"
             >
               <FolderOpen className="h-3.5 w-3.5" />
-              <span>从素材库选择</span>
+              <span>从资产库选择</span>
             </button>
           </div>
         )}

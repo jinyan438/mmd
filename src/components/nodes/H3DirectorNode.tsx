@@ -637,6 +637,32 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
                 </div>
               )}
 
+              {/* Auto-prepended Bound Asset Prompts Preview */}
+              {resolved && resolved.boundAssetPrompts.length > 0 && (
+                <div className="mb-2.5 rounded-xl border border-indigo-400/20 bg-indigo-500/[0.06] px-2.5 py-2">
+                  <div className="mb-1 flex items-center justify-between text-[10px] font-medium text-indigo-300">
+                    <span className="flex items-center gap-1">
+                      <Sparkles className="h-3 w-3" />
+                      生成时自动前置绑定提示词 ({resolved.boundAssetPrompts.length})
+                    </span>
+                    <span className="text-[9px] text-indigo-300/70">
+                      随连接序号实时同步
+                    </span>
+                  </div>
+                  <div className="max-h-24 space-y-1 overflow-y-auto pr-1 text-[11px] leading-relaxed text-zinc-200">
+                    {resolved.boundAssetPrompts.map((bp) => (
+                      <div key={bp.edgeId} className="break-all">
+                        <span className="mr-0.5 font-mono text-[10px] font-semibold text-indigo-300">
+                          {bp.tag}
+                        </span>
+                        <span className="text-zinc-400">是</span>
+                        <span>{bp.prompt}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Clean Borderless Prompt Area */}
               <div className="relative">
                 <textarea
@@ -1403,12 +1429,12 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
           {job && isRunning && (
             <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2.5 bg-black/70 px-6 backdrop-blur-sm">
               <div className="flex w-full items-center justify-between text-[11px]">
-                <span className="text-zinc-200">{job.stage}</span>
-                <span className="font-mono text-zinc-400">
-                  {Math.round(job.progress * 100)}%
+                <span className="truncate text-zinc-200">{job.stage}</span>
+                <span className="shrink-0 pl-2 font-mono text-zinc-300">
+                  总进度 {Math.round(job.progress * 100)}%
                 </span>
               </div>
-              <div className="h-1 w-full overflow-hidden rounded-full bg-white/12">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/12">
                 <div
                   className="h-full rounded-full bg-white transition-all duration-300"
                   style={{ width: `${Math.max(4, job.progress * 100)}%` }}

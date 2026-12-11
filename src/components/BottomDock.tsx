@@ -202,7 +202,7 @@ export function BottomDock({ onSpawnAtCenter, onFitView }: BottomDockProps) {
               ? "bg-white/12 text-white"
               : "text-zinc-400 hover:bg-white/[0.07] hover:text-white"
           }`}
-          title="素材库"
+          title="资产库"
         >
           <FolderOpen className="h-4 w-4" />
         </button>

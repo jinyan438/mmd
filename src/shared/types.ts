@@ -1,5 +1,7 @@
 export type MediaKind = "image" | "video" | "audio";
 
+export type AssetLibraryCategory = MediaKind | "prompt";
+
 export type TaskMode =
   | "auto"
   | "t2v"
@@ -27,8 +29,29 @@ export interface AssetRecord {
   height?: number;
   durationSec?: number;
   createdAt: number;
+  /** Optional folder id for organizing assets inside the library. */
+  folderId?: string | null;
+  /** Optional prompt bound to this asset, auto-prepended when connected to a director node. */
+  boundPrompt?: string;
   /** Present when imported directly from ComfyUI input/ directory. */
   comfyRelPath?: string;
+}
+
+export interface PromptAssetRecord {
+  id: string;
+  name: string;
+  content: string;
+  folderId?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AssetFolderRecord {
+  id: string;
+  category: AssetLibraryCategory;
+  name: string;
+  parentId?: string | null;
+  createdAt: number;
 }
 
 export interface ComfyMediaItem {

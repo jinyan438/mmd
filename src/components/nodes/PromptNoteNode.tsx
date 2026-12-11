@@ -1,5 +1,6 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Eraser, FileText, Trash2 } from "lucide-react";
+import { BookmarkPlus, Check, Eraser, FileText, FolderOpen, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { PORT_COLORS } from "../../lib/graphResolver";
 import { useCanvasStore } from "../../store/canvasStore";
 import type { PromptNoteNodeData } from "../../types/canvas";
@@ -9,6 +10,16 @@ export function PromptNoteNode({ id, data, selected }: NodeProps) {
   const nodeData = data as PromptNoteNodeData;
   const updateNodeData = useCanvasStore((s) => s.updateNodeData);
   const deleteNode = useCanvasStore((s) => s.deleteNode);
+  const createPromptAsset = useCanvasStore((s) => s.createPromptAsset);
+  const setLibraryOpen = useCanvasStore((s) => s.setLibraryOpen);
+  const [saved, setSaved] = useState(false);
+
+  const handleSaveToLibrary = async () => {
+    if (!nodeData.text?.trim()) return;
+    await createPromptAsset(nodeData.label || "未命名提示词", nodeData.text);
+    setSaved(true);
+    window.setTimeout(() => setSaved(false), 1600);
+  };
 
   return (
     <NodeShell
@@ -20,6 +31,25 @@ export function PromptNoteNode({ id, data, selected }: NodeProps) {
       selected={selected}
       topToolbar={
         <>
+          <ToolbarButton
+            disabled={!nodeData.text?.trim()}
+            onClick={() => void handleSaveToLibrary()}
+            title="保存到提示词资产库"
+          >
+            {saved ? (
+              <Check className="h-3.5 w-3.5 text-emerald-400" />
+            ) : (
+              <BookmarkPlus className="h-3.5 w-3.5" />
+            )}
+            <span>{saved ? "已入库" : "存为资产"}</span>
+          </ToolbarButton>
+          <ToolbarButton
+            onClick={() => setLibraryOpen(true, "prompt")}
+            title="打开提示词资产库"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>资产库</span>
+          </ToolbarButton>
           <ToolbarButton
             disabled={!nodeData.text}
             onClick={() => updateNodeData(id, { text: "" })}

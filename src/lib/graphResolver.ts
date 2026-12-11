@@ -22,9 +22,19 @@ export interface WiredRefItem {
   label: string;
   asset: AssetRecord;
   descriptor: MediaSourceDescriptor;
+  boundPrompt?: string;
+}
+
+export interface BoundPromptEntry {
+  edgeId: string;
+  sourceNodeId: string;
+  tag: string;
+  prompt: string;
+  formatted: string;
 }
 
 export interface ResolvedDirectorInputs {
+  boundAssetPrompts: BoundPromptEntry[];
   upstreamPrompts: { nodeId: string; text: string }[];
   combinedPrompt: string;
   startFrame: WiredRefItem | null;
@@ -194,6 +204,16 @@ function assetToDescriptor(
   };
 }
 
+function extractNodeBoundPrompt(data: {
+  boundPrompt?: string;
+  asset?: AssetRecord | null;
+}): string {
+  if (typeof data.boundPrompt === "string") {
+    return data.boundPrompt.trim();
+  }
+  return (data.asset?.boundPrompt || "").trim();
+}
+
 function extractVideoAssetFromNode(
   node: CanvasNode,
   nodes: CanvasNode[],
@@ -201,10 +221,15 @@ function extractVideoAssetFromNode(
 ): {
   asset: AssetRecord | null;
   label: string;
+  boundPrompt?: string;
 } {
   if (node.type === "videoAsset") {
     const d = node.data as VideoAssetNodeData;
-    return { asset: d.asset, label: d.label || d.asset?.name || "视频" };
+    return {
+      asset: d.asset,
+      label: d.label || d.asset?.name || "视频",
+      boundPrompt: extractNodeBoundPrompt(d),
+    };
   }
   if (node.type === "videoOutput") {
     const d = node.data as VideoOutputNodeData;
@@ -341,6 +366,7 @@ export function resolveDirectorInputs(
         label: imgData.label || imgData.asset.name,
         asset: imgData.asset,
         descriptor: assetToDescriptor(imgData.asset),
+        boundPrompt: extractNodeBoundPrompt(imgData),
       };
       if (h === "startFrame") startFrame = item;
       else if (h === "endFrame") endFrame = item;
@@ -377,7 +403,11 @@ export function resolveDirectorInputs(
         src.type === "videoOutput" ||
         src.type === "h3Director")
     ) {
-      const { asset, label } = extractVideoAssetFromNode(src, nodes, edges);
+      const { asset, label, boundPrompt } = extractVideoAssetFromNode(
+        src,
+        nodes,
+        edges
+      );
       if (!asset) continue;
       refVideosRaw.push({
         edgeId: edge.id,
@@ -385,6 +415,7 @@ export function resolveDirectorInputs(
         label,
         asset,
         descriptor: assetToDescriptor(asset),
+        boundPrompt,
       });
     } else if (h === "refAudios") {
       if (src.type === "audioAsset") {
@@ -396,6 +427,7 @@ export function resolveDirectorInputs(
           label: ad.label || ad.asset.name,
           asset: ad.asset,
           descriptor: assetToDescriptor(ad.asset),
+          boundPrompt: extractNodeBoundPrompt(ad),
         });
       } else if (src.type === "videoAsset") {
         const vd = src.data as VideoAssetNodeData;
@@ -409,6 +441,7 @@ export function resolveDirectorInputs(
             ...assetToDescriptor(vd.asset),
             kind: "audio",
           },
+          boundPrompt: extractNodeBoundPrompt(vd),
         });
       }
     }
@@ -418,7 +451,47 @@ export function resolveDirectorInputs(
   const refVideos = sortByOrder(refVideosRaw, data.refVideoOrder).slice(0, 3);
   const refAudios = sortByOrder(refAudiosRaw, data.refAudioOrder).slice(0, 3);
 
+  const boundAssetPrompts: BoundPromptEntry[] = [];
+  refImages.forEach((item, idx) => {
+    const bp = (item.boundPrompt || "").trim();
+    if (!bp) return;
+    const tag = `<Picture ${idx + 1}>`;
+    boundAssetPrompts.push({
+      edgeId: item.edgeId,
+      sourceNodeId: item.sourceNodeId,
+      tag,
+      prompt: bp,
+      formatted: `${tag}是${bp}`,
+    });
+  });
+  refVideos.forEach((item, idx) => {
+    const bp = (item.boundPrompt || "").trim();
+    if (!bp) return;
+    const tag = `<Video ${idx + 1}>`;
+    boundAssetPrompts.push({
+      edgeId: item.edgeId,
+      sourceNodeId: item.sourceNodeId,
+      tag,
+      prompt: bp,
+      formatted: `${tag}是${bp}`,
+    });
+  });
+  refAudios.forEach((item, idx) => {
+    const bp = (item.boundPrompt || "").trim();
+    if (!bp) return;
+    const tag = `<Audio ${idx + 1}>`;
+    boundAssetPrompts.push({
+      edgeId: item.edgeId,
+      sourceNodeId: item.sourceNodeId,
+      tag,
+      prompt: bp,
+      formatted: `${tag}是${bp}`,
+    });
+  });
+
+  const boundPromptBlock = boundAssetPrompts.map((b) => b.formatted).join("\n");
   const combinedPrompt = [
+    boundPromptBlock,
     ...upstreamPrompts.map((p) => p.text),
     (data.prompt || "").trim(),
   ]
@@ -439,6 +512,7 @@ export function resolveDirectorInputs(
   );
 
   return {
+    boundAssetPrompts,
     upstreamPrompts,
     combinedPrompt,
     startFrame,

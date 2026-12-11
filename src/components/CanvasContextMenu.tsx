@@ -61,7 +61,7 @@ export function CanvasContextMenu({
         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-white/8"
       >
         <Image className="h-3.5 w-3.5 text-emerald-400" />
-        新建图片素材
+        新建图片资产
       </button>
       <button
         type="button"
@@ -72,7 +72,7 @@ export function CanvasContextMenu({
         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-white/8"
       >
         <Video className="h-3.5 w-3.5 text-violet-400" />
-        新建视频素材
+        新建视频资产
       </button>
       <button
         type="button"
@@ -83,7 +83,7 @@ export function CanvasContextMenu({
         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-white/8"
       >
         <Music className="h-3.5 w-3.5 text-amber-400" />
-        新建音频素材
+        新建音频资产
       </button>
       <button
         type="button"

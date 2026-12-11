@@ -9,16 +9,19 @@ import type {
 export interface ImageAssetNodeData extends Record<string, unknown> {
   label: string;
   asset: AssetRecord | null;
+  boundPrompt?: string;
 }
 
 export interface VideoAssetNodeData extends Record<string, unknown> {
   label: string;
   asset: AssetRecord | null;
+  boundPrompt?: string;
 }
 
 export interface AudioAssetNodeData extends Record<string, unknown> {
   label: string;
   asset: AssetRecord | null;
+  boundPrompt?: string;
 }
 
 export interface PromptNoteNodeData extends Record<string, unknown> {

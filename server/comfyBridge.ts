@@ -313,7 +313,7 @@ async function resolveLocalMediaFile(
       if (fs.existsSync(filePath)) {
         return {
           filePath,
-          filename: asset.filename,
+          filename: path.basename(asset.filename),
           mimeType: asset.mimeType,
           sha256: asset.sha256,
         };
@@ -343,11 +343,17 @@ async function resolveLocalMediaFile(
         };
       }
     } else if (desc.url.startsWith("/media/assets/")) {
-      const rawName = decodeURIComponent(
+      const rawRel = decodeURIComponent(
         desc.url.slice("/media/assets/".length).split("?")[0]
       );
-      const assetPath = path.join(ASSETS_DIR, path.basename(rawName));
-      if (fs.existsSync(assetPath)) {
+      const parts = rawRel.replaceAll("\\", "/").split("/").filter(Boolean);
+      const assetPath = path.resolve(ASSETS_DIR, ...parts);
+      const resolvedRoot = path.resolve(ASSETS_DIR);
+      if (
+        assetPath.startsWith(resolvedRoot + path.sep) &&
+        fs.existsSync(assetPath) &&
+        fs.statSync(assetPath).isFile()
+      ) {
         return {
           filePath: assetPath,
           filename: path.basename(assetPath),
@@ -514,6 +520,132 @@ async function ensureFrameImageUploaded(
 
 export type JobListener = (job: GenerationJob) => void;
 
+interface ProgressPhase {
+  label: string;
+  expectedMax: number;
+  start: number;
+  end: number;
+}
+
+interface JobProgressTracker {
+  phases: ProgressPhase[];
+  activePhaseIdx: number;
+  hasReceivedProgress: boolean;
+  lastValue: number;
+  lastMax: number;
+  extraPhaseStart: number;
+}
+
+function countSigmasSteps(sigmasStr: string | undefined): number {
+  const parts = (sigmasStr || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return Math.max(1, parts.length > 1 ? parts.length - 1 : 3);
+}
+
+function buildJobProgressTracker(payload: GenerateJobPayload): JobProgressTracker {
+  const params = payload.params;
+  const rawPhases: Array<{ label: string; expectedMax: number; weight: number }> = [];
+
+  const mainSteps = Math.max(1, Math.round(Number(params.steps) || 8));
+  if (params.selfLift?.enabled) {
+    const highSteps = Math.max(
+      1,
+      Math.min(mainSteps - 1, Math.round(Number(params.selfLift.highresSteps) || 2))
+    );
+    const lowSteps = Math.max(1, mainSteps - highSteps);
+    rawPhases.push({
+      label: "渐进低分一采",
+      expectedMax: lowSteps,
+      weight: 0.45,
+    });
+    rawPhases.push({
+      label: "渐进高分一采",
+      expectedMax: highSteps,
+      weight: 0.55,
+    });
+  } else {
+    rawPhases.push({
+      label: "一采",
+      expectedMax: mainSteps,
+      weight: 1.0,
+    });
+  }
+
+  const refineSkipped =
+    (params.refine?.skipFl2v ?? true) &&
+    (payload.taskMode === "fl2v" || payload.taskMode === "flr2v");
+
+  if (params.refine?.enabled && !refineSkipped) {
+    const sigmasSteps = countSigmasSteps(params.refine.sigmas);
+    const passes = Math.max(1, Math.round(Number(params.refine.passes) || 1));
+    const tiles = params.refine.enableTiling
+      ? Math.max(1, Math.round(Number(params.refine.tileCount) || 2))
+      : 1;
+    const totalSubPasses = passes * tiles;
+    const totalRefineWeight = Math.min(
+      1.35,
+      Math.max(
+        0.35,
+        passes *
+          (sigmasSteps / mainSteps) *
+          (params.refine.mode === "refine" ? 1.0 : 1.35)
+      )
+    );
+    const perSubWeight = totalRefineWeight / totalSubPasses;
+    for (let i = 0; i < totalSubPasses; i++) {
+      rawPhases.push({
+        label: totalSubPasses > 1 ? `二采 ${i + 1}/${totalSubPasses}` : "二采",
+        expectedMax: sigmasSteps,
+        weight: perSubWeight,
+      });
+    }
+  }
+
+  if (params.faceRefine?.enabled) {
+    const faceSteps = Math.max(
+      1,
+      Math.round(Number(params.faceRefine.steps) || 8)
+    );
+    rawPhases.push({
+      label: "人脸精修",
+      expectedMax: faceSteps,
+      weight: 0.28,
+    });
+  }
+
+  const totalWeight = rawPhases.reduce((sum, p) => sum + p.weight, 0) || 1;
+  const rangeStart = 0.06;
+  const rangeEnd = 0.93;
+  const span = rangeEnd - rangeStart;
+
+  let cursor = rangeStart;
+  const phases: ProgressPhase[] = rawPhases.map((p, idx) => {
+    const start = cursor;
+    const end =
+      idx === rawPhases.length - 1
+        ? rangeEnd
+        : start + (p.weight / totalWeight) * span;
+    cursor = end;
+    return {
+      label: p.label,
+      expectedMax: p.expectedMax,
+      start,
+      end,
+    };
+  });
+
+  return {
+    phases,
+    activePhaseIdx: 0,
+    hasReceivedProgress: false,
+    lastValue: 0,
+    lastMax: 0,
+    extraPhaseStart: rangeEnd,
+  };
+}
+
 class ComfyJobManager {
   private clientId = `mmd_canvas_${crypto.randomBytes(6).toString("hex")}`;
   private jobs = new Map<string, GenerationJob>();
@@ -522,6 +654,7 @@ class ComfyJobManager {
   private jobDirectorNodeId = new Map<string, string>();
   private jobRefineNodeId = new Map<string, string>();
   private jobSelfLiftNodeId = new Map<string, string>();
+  private jobProgressTrackers = new Map<string, JobProgressTracker>();
   private listeners = new Set<JobListener>();
   private ws: WebSocket | null = null;
   private wsUrl = "";
@@ -672,26 +805,82 @@ class ComfyJobManager {
         const combineId = this.jobCombineNodeId.get(jobId);
         const refineId = this.jobRefineNodeId.get(jobId);
         const selfLiftId = this.jobSelfLiftNodeId.get(jobId);
-        let stage = "执行节点";
-        if (String(node) === directorId) stage = "导演台采样";
-        else if (String(node) === refineId) stage = "准备二采";
-        else if (String(node) === selfLiftId) stage = "渐进一采";
-        else if (String(node) === combineId) stage = "封装 MP4";
+        let stage = "准备模型";
+        let minProgress = job.progress;
+        if (String(node) === directorId) {
+          stage = "导演台准备采样";
+          minProgress = Math.max(minProgress, 0.06);
+        } else if (String(node) === refineId) {
+          stage = "配置二采参数";
+        } else if (String(node) === selfLiftId) {
+          stage = "配置渐进采样";
+        } else if (String(node) === combineId) {
+          stage = "封装 MP4";
+          minProgress = Math.max(minProgress, 0.95);
+        }
         this.updateJob(jobId, {
           status: "running",
           stage,
+          progress: minProgress,
         });
       }
     } else if (type === "progress") {
-      const value = Number(data.value ?? 0);
+      const value = Math.max(0, Number(data.value ?? 0));
       const max = Math.max(1, Number(data.max ?? 1));
-      const ratio = Math.min(0.95, Math.max(0.05, value / max));
+      const localRatio = Math.min(1, Math.max(0, value / max));
+
+      const tracker = this.jobProgressTrackers.get(jobId);
+      let overallProgress = Math.min(0.94, Math.max(0.06, 0.06 + localRatio * 0.87));
+      let stageLabel = `采样 ${value}/${max}`;
+
+      if (tracker && tracker.phases.length > 0) {
+        if (!tracker.hasReceivedProgress) {
+          tracker.hasReceivedProgress = true;
+        } else if (value < tracker.lastValue || max !== tracker.lastMax) {
+          // Entered a new sub-progress cycle
+          if (tracker.activePhaseIdx + 1 < tracker.phases.length) {
+            const matchedIdx = tracker.phases.findIndex(
+              (p, i) => i > tracker.activePhaseIdx && p.expectedMax === max
+            );
+            tracker.activePhaseIdx =
+              matchedIdx !== -1 ? matchedIdx : tracker.activePhaseIdx + 1;
+          } else {
+            // Extra unpredicted phase (e.g. tiled VAE decode or extra face loop)
+            tracker.activePhaseIdx = tracker.phases.length;
+            tracker.extraPhaseStart = Math.max(
+              tracker.extraPhaseStart,
+              job.progress
+            );
+          }
+        }
+
+        tracker.lastValue = value;
+        tracker.lastMax = max;
+
+        if (tracker.activePhaseIdx < tracker.phases.length) {
+          const phase = tracker.phases[tracker.activePhaseIdx];
+          overallProgress =
+            phase.start + (phase.end - phase.start) * localRatio;
+          stageLabel = `${phase.label} ${value}/${max}`;
+        } else {
+          // Smoothly creep between current progress and 94% for extra post-processing steps
+          const floor = Math.min(0.93, tracker.extraPhaseStart);
+          overallProgress = floor + (0.94 - floor) * localRatio;
+          stageLabel = `后处理 ${value}/${max}`;
+        }
+      }
+
+      const monotonicProgress = Math.min(
+        0.94,
+        Math.max(job.progress, overallProgress)
+      );
+
       this.updateJob(jobId, {
         status: "running",
-        stage: `采样 ${value}/${max}`,
+        stage: stageLabel,
         step: value,
         maxStep: max,
-        progress: ratio,
+        progress: monotonicProgress,
       });
     } else if (type === "executed") {
       const node = String(data.node ?? "");
@@ -732,6 +921,7 @@ class ComfyJobManager {
       clearInterval(timer);
       this.pollTimers.delete(jobId);
     }
+    this.jobProgressTrackers.delete(jobId);
   }
 
   private async checkHistoryAndFinalize(jobId: string): Promise<void> {
@@ -954,6 +1144,7 @@ class ComfyJobManager {
       this.jobCombineNodeId.set(jobId, built.videoCombineNodeId);
       if (built.refineNodeId) this.jobRefineNodeId.set(jobId, built.refineNodeId);
       if (built.selfLiftNodeId) this.jobSelfLiftNodeId.set(jobId, built.selfLiftNodeId);
+      this.jobProgressTrackers.set(jobId, buildJobProgressTracker(payload));
 
       const submitRes = await fetchJson<{
         prompt_id?: string;

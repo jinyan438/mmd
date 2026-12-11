@@ -55,12 +55,14 @@ function InfiniteCanvasWorkspace() {
   const onConnect = useCanvasStore((s) => s.onConnect);
   const addNode = useCanvasStore((s) => s.addNode);
   const addAssetNode = useCanvasStore((s) => s.addAssetNode);
+  const addPromptAssetNode = useCanvasStore((s) => s.addPromptAssetNode);
   const autoLayout = useCanvasStore((s) => s.autoLayout);
   const undo = useCanvasStore((s) => s.undo);
   const redo = useCanvasStore((s) => s.redo);
   const duplicateSelected = useCanvasStore((s) => s.duplicateSelected);
   const handleJobsInit = useCanvasStore((s) => s.handleJobsInit);
   const handleJobUpdate = useCanvasStore((s) => s.handleJobUpdate);
+  const applyLibrarySync = useCanvasStore((s) => s.applyLibrarySync);
 
   const [menu, setMenu] = useState<{
     x: number;
@@ -71,7 +73,11 @@ function InfiniteCanvasWorkspace() {
 
   useEffect(() => {
     void initWorkspace();
-    const unsub = subscribeJobEvents(handleJobsInit, handleJobUpdate);
+    const unsub = subscribeJobEvents(
+      handleJobsInit,
+      handleJobUpdate,
+      applyLibrarySync
+    );
     const timer = window.setInterval(() => {
       void refreshStatus();
     }, 10000);
@@ -79,7 +85,13 @@ function InfiniteCanvasWorkspace() {
       unsub();
       window.clearInterval(timer);
     };
-  }, [initWorkspace, handleJobsInit, handleJobUpdate, refreshStatus]);
+  }, [
+    initWorkspace,
+    handleJobsInit,
+    handleJobUpdate,
+    applyLibrarySync,
+    refreshStatus,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -288,6 +300,13 @@ function InfiniteCanvasWorkspace() {
             y: window.innerHeight / 2 - 60,
           });
           addAssetNode(asset, center);
+        }}
+        onPlacePromptAsset={(promptAsset) => {
+          const center = screenToFlowPosition({
+            x: window.innerWidth / 2 - 140,
+            y: window.innerHeight / 2 - 60,
+          });
+          addPromptAssetNode(promptAsset, center);
         }}
       />
 

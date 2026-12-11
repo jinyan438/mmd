@@ -141,7 +141,7 @@ export function TopBar() {
           }`}
         >
           <FolderOpen className="h-3.5 w-3.5" />
-          <span>素材库</span>
+          <span>资产库</span>
         </button>
 
         <button
