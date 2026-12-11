@@ -27,6 +27,18 @@ export const RATIO_PRESETS_480P: Record<Exclude<AspectRatio, "custom">, [number,
   "1:1": [640, 640],
 };
 
+export const RATIO_PRESETS_1_5MP: Record<Exclude<AspectRatio, "custom">, [number, number]> = {
+  "16:9": [1664, 928],
+  "9:16": [928, 1664],
+  "1:1": [1248, 1248],
+};
+
+export const RATIO_PRESETS_2_0MP: Record<Exclude<AspectRatio, "custom">, [number, number]> = {
+  "16:9": [1920, 1088],
+  "9:16": [1088, 1920],
+  "1:1": [1440, 1440],
+};
+
 /**
  * Official MiniMax H3 frame alignment from fl2v_timeline.py:
  * max(5, round(seconds * fps)) snapped up to 17k + 5.
@@ -47,7 +59,13 @@ export function snapMultiple32(value: number, fallback = 768): number {
 export function resolveCanvasDimensions(params: DirectorParams): [number, number] {
   if (params.ratio !== "custom") {
     const presets =
-      params.baseResolution === "480p" ? RATIO_PRESETS_480P : RATIO_PRESETS;
+      params.baseResolution === "480p"
+        ? RATIO_PRESETS_480P
+        : params.baseResolution === "1.5mp"
+          ? RATIO_PRESETS_1_5MP
+          : params.baseResolution === "2.0mp"
+            ? RATIO_PRESETS_2_0MP
+            : RATIO_PRESETS;
     if (presets[params.ratio]) {
       return presets[params.ratio];
     }
@@ -495,6 +513,48 @@ export function buildH3WorkflowGraph(
     delete directorInputs.selflift;
     if (selfLiftNodeId) delete graph[selfLiftNodeId];
     selfLiftNodeId = null;
+  }
+
+  let sparseAttnNodeId = findNodeIdByClass(
+    graph,
+    "BlockSparseAttention",
+    "76"
+  );
+  const sparseEnabled = params.sparseAttention?.enabled ?? true;
+  if (sparseEnabled) {
+    const sa = params.sparseAttention;
+    const upstreamModel =
+      sparseAttnNodeId && graph[sparseAttnNodeId]?.inputs?.model
+        ? graph[sparseAttnNodeId].inputs.model
+        : directorInputs.model;
+    if (!sparseAttnNodeId) {
+      sparseAttnNodeId = "76";
+    }
+    graph[sparseAttnNodeId] = {
+      class_type: "BlockSparseAttention",
+      inputs: {
+        model: upstreamModel,
+        selection: "sol-attn",
+        "selection.tau": Number(sa?.tau ?? 1.3),
+        start_percent: Number(sa?.startPercent ?? 0.2),
+        end_percent: 1.0,
+        dense_blocks: "",
+        min_tokens: 12288,
+        extra_tokens: 256,
+        sink_conditioning: "exact_kv_and_rows",
+        verbose: false,
+      },
+    };
+    directorInputs.model = [sparseAttnNodeId, 0];
+  } else if (sparseAttnNodeId && graph[sparseAttnNodeId]) {
+    if (
+      Array.isArray(directorInputs.model) &&
+      directorInputs.model[0] === sparseAttnNodeId &&
+      graph[sparseAttnNodeId].inputs?.model
+    ) {
+      directorInputs.model = graph[sparseAttnNodeId].inputs.model;
+    }
+    delete graph[sparseAttnNodeId];
   }
 
   const combineInputs = graph[videoCombineNodeId].inputs;

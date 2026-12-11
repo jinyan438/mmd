@@ -27,8 +27,10 @@ import {
   resolveDirectorInputs,
 } from "../../lib/graphResolver";
 import type {
+  BaseResolution,
   PromptGenImageInput,
   PromptGenMediaInput,
+  SparseAttentionParams,
   TakeRecord,
   TaskMode,
 } from "../../shared/types";
@@ -230,6 +232,21 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
       params: {
         ...params,
         selfLift: { ...params.selfLift, ...patch },
+      },
+    });
+  };
+
+  const sparseAttn: SparseAttentionParams = {
+    enabled: params.sparseAttention?.enabled ?? true,
+    tau: params.sparseAttention?.tau ?? 1.3,
+    startPercent: params.sparseAttention?.startPercent ?? 0.2,
+  };
+
+  const updateSparseAttention = (patch: Partial<SparseAttentionParams>) => {
+    updateNodeData(id, {
+      params: {
+        ...params,
+        sparseAttention: { ...sparseAttn, ...patch },
       },
     });
   };
@@ -1111,13 +1128,15 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
                           value={params.baseResolution || "768p"}
                           onChange={(e) =>
                             updateParams({
-                              baseResolution: e.target.value as "480p" | "768p",
+                              baseResolution: e.target.value as BaseResolution,
                             })
                           }
                           className="nodrag w-full bg-transparent text-xs text-zinc-200 outline-none"
                         >
-                          <option value="768p">768P</option>
                           <option value="480p">480P</option>
+                          <option value="768p">768P</option>
+                          <option value="1.5mp">1.5MP</option>
+                          <option value="2.0mp">2.0MP</option>
                         </select>
                       </label>
                     ) : (
@@ -1507,6 +1526,63 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
                           </label>
                         </div>
                       )}
+                    </div>
+
+                    <div className="border-t border-white/[0.06] pt-2">
+                      <div className="flex items-center justify-between">
+                        <label className="nodrag flex cursor-pointer items-center gap-1.5 text-zinc-200">
+                          <input
+                            type="checkbox"
+                            checked={sparseAttn.enabled}
+                            onChange={(e) =>
+                              updateSparseAttention({
+                                enabled: e.target.checked,
+                              })
+                            }
+                            className="accent-white"
+                          />
+                          <span>Sol-Attn 稀疏加速</span>
+                        </label>
+                        {sparseAttn.enabled && (
+                          <div className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-400">
+                            <label className="flex items-center gap-1">
+                              <span>τ</span>
+                              <input
+                                type="number"
+                                step={0.05}
+                                min={0.5}
+                                max={3.0}
+                                value={sparseAttn.tau}
+                                onChange={(e) =>
+                                  updateSparseAttention({
+                                    tau: Number(e.target.value) || 1.3,
+                                  })
+                                }
+                                className="nodrag w-12 rounded border border-white/[0.08] bg-[#18181c] px-1 py-0.5 text-center text-zinc-200 outline-none"
+                              />
+                            </label>
+                            <label className="flex items-center gap-1">
+                              <span>起</span>
+                              <input
+                                type="number"
+                                step={0.05}
+                                min={0}
+                                max={1}
+                                value={sparseAttn.startPercent}
+                                onChange={(e) =>
+                                  updateSparseAttention({
+                                    startPercent: Math.max(
+                                      0,
+                                      Math.min(1, Number(e.target.value))
+                                    ),
+                                  })
+                                }
+                                className="nodrag w-12 rounded border border-white/[0.08] bg-[#18181c] px-1 py-0.5 text-center text-zinc-200 outline-none"
+                              />
+                            </label>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-3 border-t border-white/[0.06] pt-2 text-[10px] text-zinc-400">

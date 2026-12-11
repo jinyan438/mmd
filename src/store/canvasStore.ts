@@ -64,6 +64,10 @@ function normalizeNodes(rawNodes: CanvasNode[]): CanvasNode[] {
             ...DEFAULT_DIRECTOR_PARAMS.selfLift,
             ...(p.selfLift || {}),
           },
+          sparseAttention: {
+            ...DEFAULT_DIRECTOR_PARAMS.sparseAttention!,
+            ...(p.sparseAttention || {}),
+          },
         },
       },
     } as CanvasNode;

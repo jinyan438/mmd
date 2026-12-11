@@ -99,9 +99,17 @@ export interface SelfLiftParams {
   enableTiling: boolean;
 }
 
+export type BaseResolution = "480p" | "768p" | "1.5mp" | "2.0mp";
+
+export interface SparseAttentionParams {
+  enabled: boolean;
+  tau: number;
+  startPercent: number;
+}
+
 export interface DirectorParams {
   ratio: AspectRatio;
-  baseResolution?: "480p" | "768p";
+  baseResolution?: BaseResolution;
   width: number;
   height: number;
   refMaxSize: number;
@@ -119,6 +127,7 @@ export interface DirectorParams {
   faceRefine: FaceRefineParams;
   refine: RefineParams;
   selfLift: SelfLiftParams;
+  sparseAttention?: SparseAttentionParams;
 }
 
 export interface MediaSourceDescriptor {

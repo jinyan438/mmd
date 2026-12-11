@@ -112,4 +112,9 @@ export const DEFAULT_DIRECTOR_PARAMS: DirectorParams = {
     enableLatentChunking: true,
     enableTiling: false,
   },
+  sparseAttention: {
+    enabled: true,
+    tau: 1.3,
+    startPercent: 0.2,
+  },
 };
