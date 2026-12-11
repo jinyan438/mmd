@@ -2,6 +2,7 @@ import {
   Clapperboard,
   Image,
   LayoutGrid,
+  Lightbulb,
   Maximize2,
   MessageSquareText,
   Music,
@@ -19,6 +20,7 @@ interface CanvasContextMenuProps {
       | "videoAsset"
       | "audioAsset"
       | "promptNote"
+      | "ideaPrompt"
       | "h3Director",
     pos: { x: number; y: number }
   ) => void;
@@ -95,6 +97,17 @@ export function CanvasContextMenu({
       >
         <MessageSquareText className="h-3.5 w-3.5 text-sky-400" />
         新建提示词便签
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          onAddNode("ideaPrompt", flowPos);
+          onClose();
+        }}
+        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-200 hover:bg-white/8"
+      >
+        <Lightbulb className="h-3.5 w-3.5 text-pink-400" />
+        新建 AI 扩写想法
       </button>
       <div className="my-1 h-px bg-white/8" />
       <button

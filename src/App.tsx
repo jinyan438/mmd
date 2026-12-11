@@ -17,6 +17,7 @@ import { TopBar } from "./components/TopBar";
 import { TypedEdge } from "./components/TypedEdge";
 import { AudioAssetNode } from "./components/nodes/AudioAssetNode";
 import { H3DirectorNode } from "./components/nodes/H3DirectorNode";
+import { IdeaPromptNode } from "./components/nodes/IdeaPromptNode";
 import { ImageAssetNode } from "./components/nodes/ImageAssetNode";
 import { PromptNoteNode } from "./components/nodes/PromptNoteNode";
 import { VideoAssetNode } from "./components/nodes/VideoAssetNode";
@@ -31,6 +32,7 @@ const nodeTypes = {
   videoAsset: VideoAssetNode,
   audioAsset: AudioAssetNode,
   promptNote: PromptNoteNode,
+  ideaPrompt: IdeaPromptNode,
   h3Director: H3DirectorNode,
   videoOutput: VideoOutputNode,
 };
@@ -175,6 +177,7 @@ function InfiniteCanvasWorkspace() {
       | "videoAsset"
       | "audioAsset"
       | "promptNote"
+      | "ideaPrompt"
       | "h3Director"
   ) => {
     const jitter = (Math.random() - 0.5) * 80;
@@ -262,6 +265,7 @@ function InfiniteCanvasWorkspace() {
               return PORT_COLORS.video;
             if (n.type === "audioAsset") return PORT_COLORS.audio;
             if (n.type === "promptNote") return PORT_COLORS.prompt;
+            if (n.type === "ideaPrompt") return PORT_COLORS.idea;
             return "#52525b";
           }}
           maskColor="rgba(12, 12, 14, 0.78)"

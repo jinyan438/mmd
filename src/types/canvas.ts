@@ -29,6 +29,11 @@ export interface PromptNoteNodeData extends Record<string, unknown> {
   text: string;
 }
 
+export interface IdeaPromptNodeData extends Record<string, unknown> {
+  label: string;
+  text: string;
+}
+
 export interface DirectorNodeData extends Record<string, unknown> {
   label: string;
   taskMode: TaskMode;
@@ -54,6 +59,7 @@ export type CanvasNode =
   | Node<VideoAssetNodeData, "videoAsset">
   | Node<AudioAssetNodeData, "audioAsset">
   | Node<PromptNoteNodeData, "promptNote">
+  | Node<IdeaPromptNodeData, "ideaPrompt">
   | Node<DirectorNodeData, "h3Director">
   | Node<VideoOutputNodeData, "videoOutput">;
 
@@ -87,15 +93,15 @@ export const DEFAULT_DIRECTOR_PARAMS: DirectorParams = {
     enabled: true,
     mode: "upscale",
     upscaleMethod: "h3_latent",
-    latentUpscaleModel: "minimax_h3_latent_upscaler_3d_bf16.safetensors",
+    latentUpscaleModel: "minimax_h3_latent_upscaler_2d_conv_v1_bf16.safetensors",
     megapixels: 1.5,
-    sigmas: "0.85, 0.7250, 0.4219, 0.0",
+    sigmas: "0.65, 0.45, 0.22, 0.0",
     sampler: "euler",
     passes: 1,
     seedMode: "inherit",
     skipFl2v: true,
     enableLatentChunking: true,
-    enableTiling: true,
+    enableTiling: false,
     tileCount: 2,
     tileOverlap: 128,
   },

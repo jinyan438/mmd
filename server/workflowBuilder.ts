@@ -399,7 +399,7 @@ export function buildH3WorkflowGraph(
       sigmasNodeId = "74";
       graph[sigmasNodeId] = {
         class_type: "ManualSigmas",
-        inputs: { sigmas: "0.85, 0.7250, 0.4219, 0.0" },
+        inputs: { sigmas: "0.65, 0.45, 0.22, 0.0" },
       };
     }
     if (!refineNodeId) {
@@ -415,13 +415,14 @@ export function buildH3WorkflowGraph(
         ? [width, height]
         : canvasFromMegapixels(width, height, r.megapixels ?? 1.5);
     const sigmasStr =
-      (r.sigmas || "").trim() || "0.85, 0.7250, 0.4219, 0.0";
+      (r.sigmas || "").trim() || "0.65, 0.45, 0.22, 0.0";
     graph[sigmasNodeId].inputs = { sigmas: sigmasStr };
     graph[refineNodeId].inputs = {
       mode: r.mode || "upscale",
       upscale_method: r.upscaleMethod || "h3_latent",
       latent_upscale_model:
-        r.latentUpscaleModel || "minimax_h3_latent_upscaler_3d_bf16.safetensors",
+        r.latentUpscaleModel ||
+        "minimax_h3_latent_upscaler_2d_conv_v1_bf16.safetensors",
       sampler: r.sampler || "euler",
       passes: Math.max(1, Math.round(Number(r.passes) || 1)),
       sigmas: [sigmasNodeId, 0],
@@ -433,7 +434,7 @@ export function buildH3WorkflowGraph(
       skip_fl2v: r.skipFl2v ?? true,
       confirm_first_pass: false,
       enable_latent_chunking: r.enableLatentChunking ?? true,
-      enable_tiling: r.enableTiling ?? true,
+      enable_tiling: r.enableTiling ?? false,
       tile_count: Math.max(1, Math.round(Number(r.tileCount) || 2)),
       tile_overlap: Math.max(0, Math.round(Number(r.tileOverlap) ?? 128)),
       seed: 0,
@@ -478,7 +479,7 @@ export function buildH3WorkflowGraph(
       bd_grp_selflift_lift: "提升 / 3D",
       latent_upscale_model:
         params.refine?.latentUpscaleModel ||
-        "minimax_h3_latent_upscaler_3d_bf16.safetensors",
+        "minimax_h3_latent_upscaler_2d_conv_v1_bf16.safetensors",
       latent_upsample: "bilinear",
       rho: 0.0,
       w_min: 0.5,

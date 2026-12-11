@@ -745,6 +745,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       data = { label: "音频资产", asset: null, boundPrompt: "", ...partialData };
     } else if (type === "promptNote") {
       data = { label: "提示词", text: "", ...partialData };
+    } else if (type === "ideaPrompt") {
+      data = { label: "扩写想法", text: "", ...partialData };
     } else if (type === "videoOutput") {
       data = {
         label: "成片输出",
@@ -876,7 +878,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     let y = 80;
     for (const n of cols.inputs) {
       placed.set(n.id, { x: 60, y });
-      y += n.type === "promptNote" ? 210 : 280;
+      y += n.type === "promptNote" || n.type === "ideaPrompt" ? 210 : 280;
     }
     y = 100;
     for (const n of cols.directors) {

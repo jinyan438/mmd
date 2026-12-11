@@ -10,6 +10,7 @@ import type {
   CanvasEdge,
   CanvasNode,
   DirectorNodeData,
+  IdeaPromptNodeData,
   ImageAssetNodeData,
   PromptNoteNodeData,
   VideoAssetNodeData,
@@ -36,8 +37,9 @@ export interface BoundPromptEntry {
 export interface ResolvedDirectorInputs {
   boundAssetPrompts: BoundPromptEntry[];
   upstreamPrompts: { nodeId: string; text: string }[];
+  upstreamIdeas: { nodeId: string; text: string }[];
   combinedPrompt: string;
-  isH3PromptOverride: boolean;
+  isStructuredH3: boolean;
   startFrame: WiredRefItem | null;
   endFrame: WiredRefItem | null;
   startFramePending: boolean;
@@ -56,13 +58,88 @@ export function isStructuredH3Prompt(text: string | undefined): boolean {
   );
 }
 
-export type PortKind = "image" | "video" | "audio" | "prompt";
+/**
+ * Composes the final prompt submitted to ComfyUI.
+ * - For plain / non-H3 prompts: prepends bound asset prompts and upstream promptNote nodes.
+ * - For structured H3 prompts (Ref2VA 6-section or Base 3-section):
+ *   1. Keeps any LoRA trigger (`motion_transfer:` / `vfx_edit:`) or alignment sentence on line 1.
+ *   2. Splices bound asset prompts (`<Picture N>是...` etc.) into `subject_definitions:`
+ *      (or `integrated_multimodal_description:` in base modes).
+ *   3. Splices upstream `promptNote` texts into the end of the visual description section
+ *      (`detailed_description:` / `integrated_multimodal_description:`), right before
+ *      `overall_soundscape:` / `non_diegetic_music:`.
+ * - Note: `ideaPrompt` nodes are intentionally excluded and never enter video generation.
+ */
+export function composeDirectorPrompt(
+  localPrompt: string,
+  boundPromptBlock: string,
+  upstreamPromptBlock: string
+): string {
+  const local = (localPrompt || "").trim();
+  const bound = (boundPromptBlock || "").trim();
+  const upstream = (upstreamPromptBlock || "").trim();
+
+  if (!isStructuredH3Prompt(local)) {
+    return [bound, upstream, local].filter(Boolean).join("\n\n");
+  }
+
+  let result = local;
+
+  if (bound) {
+    const subjectDefRe = /^(subject_definitions:)[ \t]*(.*)$/im;
+    const integratedRe = /^(integrated_multimodal_description:)[ \t]*(.*)$/im;
+
+    if (subjectDefRe.test(result)) {
+      result = result.replace(subjectDefRe, (_m, header: string, rest: string) => {
+        const inlineRest = rest.trim();
+        return inlineRest
+          ? `${header}\n${bound}\n${inlineRest}`
+          : `${header}\n${bound}`;
+      });
+    } else if (integratedRe.test(result)) {
+      result = result.replace(integratedRe, (_m, header: string, rest: string) => {
+        const inlineRest = rest.trim();
+        return inlineRest
+          ? `${header}\n${bound}\n${inlineRest}`
+          : `${header}\n${bound}`;
+      });
+    } else {
+      // Preserve line-1 trigger / alignment sentence if present
+      const firstBreak = result.indexOf("\n");
+      if (firstBreak !== -1) {
+        result = `${result.slice(0, firstBreak)}\n\n${bound}\n\n${result
+          .slice(firstBreak + 1)
+          .trimStart()}`;
+      } else {
+        result = `${result}\n\n${bound}`;
+      }
+    }
+  }
+
+  if (upstream) {
+    const soundscapeRe = /\n*(?=^overall_soundscape:)/im;
+    const musicRe = /\n*(?=^non_diegetic_music:)/im;
+
+    if (soundscapeRe.test(result)) {
+      result = result.replace(soundscapeRe, `\n\n${upstream}\n\n`);
+    } else if (musicRe.test(result)) {
+      result = result.replace(musicRe, `\n\n${upstream}\n\n`);
+    } else {
+      result = `${result}\n\n${upstream}`;
+    }
+  }
+
+  return result.trim();
+}
+
+export type PortKind = "image" | "video" | "audio" | "prompt" | "idea";
 
 export const PORT_COLORS: Record<PortKind, string> = {
   image: "#10b981", // Emerald
   video: "#8b5cf6", // Violet
   audio: "#f59e0b", // Amber
   prompt: "#38bdf8", // Sky
+  idea: "#f472b6", // Pink
 };
 
 export function getHandlePortKind(
@@ -78,12 +155,14 @@ export function getHandlePortKind(
     if (nodeType === "videoOutput") return "video";
     if (nodeType === "audioAsset") return "audio";
     if (nodeType === "promptNote") return "prompt";
+    if (nodeType === "ideaPrompt") return "idea";
     if (nodeType === "h3Director") return "video";
     return null;
   }
 
   if (nodeType === "h3Director") {
     if (handleId === "prompt") return "prompt";
+    if (handleId === "idea") return "idea";
     if (
       handleId === "startFrame" ||
       handleId === "endFrame" ||
@@ -346,6 +425,7 @@ export function resolveDirectorInputs(
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
 
   const upstreamPrompts: { nodeId: string; text: string }[] = [];
+  const upstreamIdeas: { nodeId: string; text: string }[] = [];
   let startFrame: WiredRefItem | null = null;
   let endFrame: WiredRefItem | null = null;
   let startFramePending = false;
@@ -363,6 +443,10 @@ export function resolveDirectorInputs(
       const pd = src.data as PromptNoteNodeData;
       const text = (pd.text || "").trim();
       if (text) upstreamPrompts.push({ nodeId: src.id, text });
+    } else if (h === "idea" && src.type === "ideaPrompt") {
+      const idData = src.data as IdeaPromptNodeData;
+      const text = (idData.text || "").trim();
+      if (text) upstreamIdeas.push({ nodeId: src.id, text });
     } else if (
       (h === "startFrame" || h === "endFrame" || h === "refImages") &&
       src.type === "imageAsset"
@@ -460,19 +544,63 @@ export function resolveDirectorInputs(
   const refVideos = sortByOrder(refVideosRaw, data.refVideoOrder).slice(0, 3);
   const refAudios = sortByOrder(refAudiosRaw, data.refAudioOrder).slice(0, 3);
 
+  const resolvedMode = inferTaskMode(
+    {
+      startFrame,
+      endFrame,
+      startFramePending,
+      endFramePending,
+      refImages,
+      refVideos,
+      refAudios,
+    },
+    data.taskMode
+  );
+
   const boundAssetPrompts: BoundPromptEntry[] = [];
-  refImages.forEach((item, idx) => {
-    const bp = (item.boundPrompt || "").trim();
-    if (!bp) return;
-    const tag = `<Picture ${idx + 1}>`;
-    boundAssetPrompts.push({
-      edgeId: item.edgeId,
-      sourceNodeId: item.sourceNodeId,
-      tag,
-      prompt: bp,
-      formatted: `${tag}是${bp}`,
+  const isBaseKeyframeMode = resolvedMode === "i2v" || resolvedMode === "fl2v";
+  if (isBaseKeyframeMode && refImages.length === 0) {
+    let picIdx = 1;
+    if (startFrame && startFrame.asset.kind === "image") {
+      const tag = `<Picture ${picIdx++}>`;
+      const bp = (startFrame.boundPrompt || "").trim();
+      if (bp) {
+        boundAssetPrompts.push({
+          edgeId: startFrame.edgeId,
+          sourceNodeId: startFrame.sourceNodeId,
+          tag,
+          prompt: bp,
+          formatted: `${tag}是${bp}`,
+        });
+      }
+    }
+    if (endFrame && endFrame.asset.kind === "image") {
+      const tag = `<Picture ${picIdx++}>`;
+      const bp = (endFrame.boundPrompt || "").trim();
+      if (bp) {
+        boundAssetPrompts.push({
+          edgeId: endFrame.edgeId,
+          sourceNodeId: endFrame.sourceNodeId,
+          tag,
+          prompt: bp,
+          formatted: `${tag}是${bp}`,
+        });
+      }
+    }
+  } else {
+    refImages.forEach((item, idx) => {
+      const bp = (item.boundPrompt || "").trim();
+      if (!bp) return;
+      const tag = `<Picture ${idx + 1}>`;
+      boundAssetPrompts.push({
+        edgeId: item.edgeId,
+        sourceNodeId: item.sourceNodeId,
+        tag,
+        prompt: bp,
+        formatted: `${tag}是${bp}`,
+      });
     });
-  });
+  }
   refVideos.forEach((item, idx) => {
     const bp = (item.boundPrompt || "").trim();
     if (!bp) return;
@@ -499,36 +627,21 @@ export function resolveDirectorInputs(
   });
 
   const boundPromptBlock = boundAssetPrompts.map((b) => b.formatted).join("\n");
+  const upstreamPromptBlock = upstreamPrompts.map((p) => p.text).join("\n\n");
   const localPromptTrimmed = (data.prompt || "").trim();
-  const isH3PromptOverride = isStructuredH3Prompt(localPromptTrimmed);
-  const combinedPrompt = isH3PromptOverride
-    ? localPromptTrimmed
-    : [
-        boundPromptBlock,
-        ...upstreamPrompts.map((p) => p.text),
-        localPromptTrimmed,
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-
-  const resolvedMode = inferTaskMode(
-    {
-      startFrame,
-      endFrame,
-      startFramePending,
-      endFramePending,
-      refImages,
-      refVideos,
-      refAudios,
-    },
-    data.taskMode
+  const isStructuredH3 = isStructuredH3Prompt(localPromptTrimmed);
+  const combinedPrompt = composeDirectorPrompt(
+    localPromptTrimmed,
+    boundPromptBlock,
+    upstreamPromptBlock
   );
 
   return {
     boundAssetPrompts,
     upstreamPrompts,
+    upstreamIdeas,
     combinedPrompt,
-    isH3PromptOverride,
+    isStructuredH3,
     startFrame,
     endFrame,
     startFramePending,

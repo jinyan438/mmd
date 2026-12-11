@@ -4,6 +4,7 @@ import {
   HelpCircle,
   Image as ImageIcon,
   LayoutGrid,
+  Lightbulb,
   Maximize2,
   MessageSquareText,
   Music,
@@ -18,6 +19,7 @@ type SpawnNodeType =
   | "videoAsset"
   | "audioAsset"
   | "promptNote"
+  | "ideaPrompt"
   | "h3Director";
 
 interface BottomDockProps {
@@ -58,8 +60,14 @@ const NODE_ITEMS: {
   {
     type: "promptNote",
     label: "提示词",
-    desc: "可复用的文本便签节点",
+    desc: "会拼入最终视频生成提示词",
     icon: MessageSquareText,
+  },
+  {
+    type: "ideaPrompt",
+    label: "扩写想法",
+    desc: "仅用于 AI 扩写，不拼入视频生成",
+    icon: Lightbulb,
   },
 ];
 

@@ -48,12 +48,13 @@ const MODE_LABELS: Record<string, string> = {
 };
 
 const HANDLE_SPECS = [
-  { id: "prompt", label: "提示词", color: PORT_COLORS.prompt, pct: 14 },
-  { id: "startFrame", label: "首帧", color: PORT_COLORS.image, pct: 28 },
-  { id: "endFrame", label: "尾帧", color: PORT_COLORS.image, pct: 42 },
-  { id: "refImages", label: "参考图", color: PORT_COLORS.image, pct: 56 },
-  { id: "refVideos", label: "参考视频", color: PORT_COLORS.video, pct: 70 },
-  { id: "refAudios", label: "参考音频", color: PORT_COLORS.audio, pct: 84 },
+  { id: "idea", label: "扩写想法", color: PORT_COLORS.idea, pct: 12 },
+  { id: "prompt", label: "提示词", color: PORT_COLORS.prompt, pct: 24 },
+  { id: "startFrame", label: "首帧", color: PORT_COLORS.image, pct: 37 },
+  { id: "endFrame", label: "尾帧", color: PORT_COLORS.image, pct: 50 },
+  { id: "refImages", label: "参考图", color: PORT_COLORS.image, pct: 63 },
+  { id: "refVideos", label: "参考视频", color: PORT_COLORS.video, pct: 76 },
+  { id: "refAudios", label: "参考音频", color: PORT_COLORS.audio, pct: 88 },
 ] as const;
 
 function resolveDisplayDimensions(params: DirectorNodeData["params"]): string {
@@ -179,6 +180,21 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
     job?.status === "queued" ||
     job?.status === "running";
 
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const jobStartMs = job?.startedAt ?? job?.createdAt;
+
+  useEffect(() => {
+    if (!isRunning || !jobStartMs) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isRunning, jobStartMs]);
+
+  const runningElapsedSec =
+    isRunning && jobStartMs ? Math.max(0, (nowMs - jobStartMs) / 1000) : null;
+
   const updateParams = (patch: Partial<DirectorNodeData["params"]>) => {
     updateNodeData(id, {
       params: { ...params, ...patch },
@@ -258,7 +274,7 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
 
   const handleGenerateH3Prompt = async () => {
     if (generatingPrompt || !resolved) return;
-    const upstreamIdea = resolved.upstreamPrompts
+    const upstreamIdea = resolved.upstreamIdeas
       .map((p) => p.text.trim())
       .filter(Boolean)
       .join("\n\n");
@@ -266,7 +282,7 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
     const idea = upstreamIdea || localPrompt;
 
     if (!idea) {
-      setLocalError("请先在接入的提示词节点或镜头输入框中写下画面想法");
+      setLocalError("请先接入「扩写想法」节点或在镜头输入框中写下画面想法");
       return;
     }
 
@@ -369,7 +385,7 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
         ratio: ratioLabel,
         idea,
         existingPrompt:
-          upstreamIdea && localPrompt && !resolved.isH3PromptOverride
+          upstreamIdea && localPrompt && !resolved.isStructuredH3
             ? localPrompt
             : undefined,
         images,
@@ -506,7 +522,7 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
               active={generatingPrompt}
               disabled={generatingPrompt}
               onClick={() => void handleGenerateH3Prompt()}
-              title="根据接入的提示词想法与图片素材，使用 H3 Skill 生成完整中文提示词并覆盖到本镜头"
+              title="根据接入的「扩写想法」节点与参考素材，使用 H3 Skill 生成完整中文提示词并覆盖到本镜头"
             >
               {generatingPrompt ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-300" />
@@ -817,19 +833,19 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
                 </div>
               )}
 
-              {/* Auto-prepended Bound Asset Prompts Preview */}
+              {/* Auto-spliced Bound Asset Prompts Preview */}
               {resolved && resolved.boundAssetPrompts.length > 0 && (
                 <div className="mb-2.5 rounded-xl border border-indigo-400/20 bg-indigo-500/[0.06] px-2.5 py-2">
                   <div className="mb-1 flex items-center justify-between text-[10px] font-medium text-indigo-300">
                     <span className="flex items-center gap-1">
                       <Sparkles className="h-3 w-3" />
-                      {resolved.isH3PromptOverride
-                        ? `已绑定素材提示词 (${resolved.boundAssetPrompts.length})`
-                        : `生成时自动前置绑定提示词 (${resolved.boundAssetPrompts.length})`}
+                      {`生成时自动拼入绑定提示词 (${resolved.boundAssetPrompts.length})`}
                     </span>
                     <span className="text-[9px] text-indigo-300/70">
-                      {resolved.isH3PromptOverride
-                        ? "已供 AI 识别参考，提交时不重复前置"
+                      {resolved.isStructuredH3
+                        ? /^subject_definitions:/im.test(nodeData.prompt || "")
+                          ? "自动拼入 subject_definitions"
+                          : "自动拼入正文开头"
                         : "随连接序号实时同步"}
                     </span>
                   </div>
@@ -875,11 +891,13 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
                     }
                   }}
                   placeholder={
-                    resolved?.upstreamPrompts.length
-                      ? `已串联 ${resolved.upstreamPrompts.length} 组上游提示词，点击顶部「AI 提示词」即可覆盖生成完整中文提示词...`
-                      : "描述你的视频镜头、动作与运镜（点击上方参考图可插入 <Picture N>）"
+                    resolved?.upstreamIdeas.length
+                      ? `已接入 ${resolved.upstreamIdeas.length} 组扩写想法，点击顶部「AI 提示词」即可扩写为完整 H3 提示词...`
+                      : resolved?.upstreamPrompts.length
+                        ? `已串联 ${resolved.upstreamPrompts.length} 组上游提示词（生成时自动拼入），可在此补充镜头描述...`
+                        : "描述你的视频镜头、动作与运镜（点击上方参考图可插入 <Picture N>）"
                   }
-                  rows={resolved?.isH3PromptOverride ? 8 : 4}
+                  rows={resolved?.isStructuredH3 ? 8 : 4}
                   className="nodrag nowheel w-full resize-y bg-transparent text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-500 outline-none"
                 />
                 <span className="pointer-events-none absolute right-0 bottom-0 font-mono text-[10px] text-zinc-600">
@@ -1132,7 +1150,7 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
                           }
                           className="accent-white"
                         />
-                        <span>3D 隐空间二采</span>
+                        <span>隐空间二采</span>
                       </label>
                       {params.refine.enabled && (
                         <select
@@ -1156,6 +1174,55 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
 
                     {params.refine.enabled && (
                       <>
+                        {params.refine.mode !== "refine" && (
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <label className="block">
+                              <span className="text-[10px] text-zinc-500">
+                                放大方式
+                              </span>
+                              <select
+                                value={params.refine.upscaleMethod}
+                                onChange={(e) =>
+                                  updateRefine({
+                                    upscaleMethod: e.target.value as
+                                      | "h3_latent"
+                                      | "lanczos"
+                                      | "nvidia_rtx_vsr",
+                                  })
+                                }
+                                className="nodrag mt-0.5 w-full rounded border border-white/[0.08] bg-[#18181c] px-1.5 py-0.5 text-zinc-200 outline-none"
+                              >
+                                <option value="h3_latent">H3 隐空间</option>
+                                <option value="lanczos">Lanczos 像素</option>
+                                <option value="nvidia_rtx_vsr">RTX VSR</option>
+                              </select>
+                            </label>
+                            {params.refine.upscaleMethod === "h3_latent" && (
+                              <label className="block">
+                                <span className="text-[10px] text-zinc-500">
+                                  放大权重
+                                </span>
+                                <select
+                                  value={params.refine.latentUpscaleModel}
+                                  onChange={(e) =>
+                                    updateRefine({
+                                      latentUpscaleModel: e.target.value,
+                                    })
+                                  }
+                                  className="nodrag mt-0.5 w-full rounded border border-white/[0.08] bg-[#18181c] px-1.5 py-0.5 text-zinc-200 outline-none"
+                                >
+                                  <option value="minimax_h3_latent_upscaler_2d_conv_v1_bf16.safetensors">
+                                    2D v1 (通用)
+                                  </option>
+                                  <option value="minimax_h3_latent_upscaler_3d_bf16.safetensors">
+                                    3D v1 (2x+)
+                                  </option>
+                                </select>
+                              </label>
+                            )}
+                          </div>
+                        )}
+
                         <div className="grid grid-cols-3 gap-1.5">
                           {params.refine.mode !== "refine" && (
                             <label className="block">
@@ -1633,7 +1700,9 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
                     ? nodeData.prompt
                     : resolved?.upstreamPrompts.length
                       ? `已接入 ${resolved.upstreamPrompts.length} 组上游提示词`
-                      : "点击节点展开提示词与生成配置"}
+                      : resolved?.upstreamIdeas.length
+                        ? `已接入 ${resolved.upstreamIdeas.length} 组扩写想法，点击顶部「AI 提示词」扩写`
+                        : "点击节点展开提示词与生成配置"}
                 </p>
               </div>
             </div>
@@ -1654,6 +1723,12 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
                   style={{ width: `${Math.max(4, job.progress * 100)}%` }}
                 />
               </div>
+              {runningElapsedSec !== null && (
+                <div className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-300">
+                  <Clock className="h-3 w-3 text-zinc-400" />
+                  <span>{formatElapsed(runningElapsedSec)}</span>
+                </div>
+              )}
             </div>
           )}
         </div>
