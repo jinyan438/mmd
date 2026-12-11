@@ -1348,7 +1348,19 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
               controls
               loop
               playsInline
-              className="nodrag h-full w-full object-contain bg-black"
+              onPointerDown={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (rect.bottom - e.clientY <= 52) {
+                  e.stopPropagation();
+                }
+              }}
+              onMouseDown={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (rect.bottom - e.clientY <= 52) {
+                  e.stopPropagation();
+                }
+              }}
+              className="h-full w-full cursor-grab bg-black object-contain active:cursor-grabbing"
             />
           ) : previewThumb ? (
             <>

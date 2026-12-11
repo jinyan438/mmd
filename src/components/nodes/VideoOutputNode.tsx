@@ -214,7 +214,19 @@ export function VideoOutputNode({ id, data, selected }: NodeProps) {
             controls
             loop
             playsInline
-            className="nodrag h-full w-full object-contain"
+            onPointerDown={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (rect.bottom - e.clientY <= 52) {
+                e.stopPropagation();
+              }
+            }}
+            onMouseDown={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (rect.bottom - e.clientY <= 52) {
+                e.stopPropagation();
+              }
+            }}
+            className="h-full w-full cursor-grab object-contain active:cursor-grabbing"
           />
         ) : (
           <div className="flex h-full items-center justify-center text-xs text-zinc-600">

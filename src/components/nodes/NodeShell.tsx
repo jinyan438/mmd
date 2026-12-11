@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 interface NodeShellProps {
   icon: ReactNode;
@@ -34,6 +34,8 @@ export function NodeShell({
   bodyClassName = "",
   children,
 }: NodeShellProps) {
+  const [editingLabel, setEditingLabel] = useState(false);
+
   return (
     <div className={`group relative ${widthClass} select-none`}>
       {/* Floating Top Action Toolbar (visible when selected) */}
@@ -51,15 +53,35 @@ export function NodeShell({
         </div>
       )}
 
-      {/* Floating Minimal Header Above Card */}
-      <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
-        <div className="flex min-w-0 items-center gap-1.5 text-zinc-400">
+      {/* Floating Minimal Header Above Card (draggable, double-click to rename) */}
+      <div className="mb-1.5 flex cursor-grab items-center justify-between gap-2 px-0.5 active:cursor-grabbing">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-zinc-400">
           <span className="shrink-0 opacity-80">{icon}</span>
-          <input
-            value={label}
-            onChange={(e) => onLabelChange(e.target.value)}
-            className="nodrag min-w-0 flex-1 truncate bg-transparent text-[12px] font-medium text-zinc-300 outline-none transition-colors hover:text-white focus:text-white"
-          />
+          {editingLabel ? (
+            <input
+              value={label}
+              autoFocus
+              onChange={(e) => onLabelChange(e.target.value)}
+              onBlur={() => setEditingLabel(false)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === "Escape") {
+                  setEditingLabel(false);
+                }
+              }}
+              className="nodrag min-w-0 flex-1 truncate rounded bg-white/[0.08] px-1 text-[12px] font-medium text-white outline-none"
+            />
+          ) : (
+            <span
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setEditingLabel(true);
+              }}
+              title="拖动移动节点，双击重命名"
+              className="min-w-0 flex-1 truncate text-[12px] font-medium text-zinc-300 transition-colors hover:text-white"
+            >
+              {label}
+            </span>
+          )}
         </div>
         {meta && (
           <div className="shrink-0 font-mono text-[10px] text-zinc-500">

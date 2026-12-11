@@ -140,7 +140,19 @@ export function VideoAssetNode({ id, data, selected }: NodeProps) {
             src={asset.url}
             controls
             playsInline
-            className="nodrag h-full w-full object-contain"
+            onPointerDown={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (rect.bottom - e.clientY <= 52) {
+                e.stopPropagation();
+              }
+            }}
+            onMouseDown={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (rect.bottom - e.clientY <= 52) {
+                e.stopPropagation();
+              }
+            }}
+            className="h-full w-full cursor-grab object-contain active:cursor-grabbing"
           />
         ) : (
           <div className="flex items-center gap-4 text-xs text-zinc-400">
