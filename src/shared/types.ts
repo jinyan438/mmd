@@ -211,8 +211,59 @@ export interface ComfyStatus {
   error?: string;
 }
 
+export interface LlmSettings {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  enableVision: boolean;
+  temperature?: number;
+}
+
 export interface AppSettings {
   comfyUrl: string;
+  llm: LlmSettings;
+}
+
+export interface PromptGenImageInput {
+  role: "startFrame" | "endFrame" | "refImage";
+  tag: string;
+  name: string;
+  assetId?: string;
+  comfyRelPath?: string;
+  url?: string;
+  boundPrompt?: string;
+}
+
+export interface PromptGenMediaInput {
+  role: "refVideo" | "refAudio" | "sourceVideo";
+  tag: string;
+  name: string;
+  boundPrompt?: string;
+}
+
+export interface GenerateH3PromptPayload {
+  taskMode: ResolvedTaskMode;
+  durationSec: number;
+  ratio: string;
+  idea: string;
+  existingPrompt?: string;
+  images: PromptGenImageInput[];
+  videos: PromptGenMediaInput[];
+  audios: PromptGenMediaInput[];
+}
+
+export interface GenerateH3PromptResult {
+  prompt: string;
+  usedVision: boolean;
+  visionImageCount: number;
+  skillMode: "base" | "ref";
+  model: string;
+}
+
+export interface LlmSkillStatus {
+  available: boolean;
+  skillDir: string;
+  loadedFiles: string[];
 }
 
 export interface WorkflowSummary {

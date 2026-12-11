@@ -7,8 +7,12 @@ import type {
   CanvasProjectMeta,
   ComfyMediaItem,
   ComfyStatus,
+  GenerateH3PromptPayload,
+  GenerateH3PromptResult,
   GenerateJobPayload,
   GenerationJob,
+  LlmSettings,
+  LlmSkillStatus,
   MediaKind,
   PromptAssetRecord,
   WorkflowSummary,
@@ -32,11 +36,36 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getSettings: () => req<AppSettings>("/api/settings"),
-  saveSettings: (settings: AppSettings) =>
+  saveSettings: (
+    settings: Partial<{ comfyUrl: string; llm: Partial<LlmSettings> }>
+  ) =>
     req<AppSettings>("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(settings),
+    }),
+
+  getLlmSkillStatus: () => req<LlmSkillStatus>("/api/llm/skill-status"),
+  fetchLlmModels: (llm?: Partial<LlmSettings>) =>
+    req<{ models: string[] }>("/api/llm/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(llm ?? {}),
+    }),
+  testLlmConnection: (llm?: Partial<LlmSettings>) =>
+    req<{ ok: boolean; message: string; modelsCount?: number }>(
+      "/api/llm/test",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(llm ?? {}),
+      }
+    ),
+  generateH3Prompt: (payload: GenerateH3PromptPayload) =>
+    req<GenerateH3PromptResult>("/api/llm/generate-h3-prompt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     }),
 
   getComfyStatus: (url?: string) =>

@@ -25,6 +25,12 @@ import {
   listComfyInputMedia,
 } from "./comfyBridge.ts";
 import {
+  fetchLlmModels,
+  generateH3Prompt,
+  getLlmSkillStatus,
+  testLlmConnection,
+} from "./llmPromptService.ts";
+import {
   CATEGORY_DIRS,
   createAssetFolder,
   createPromptAsset,
@@ -50,7 +56,9 @@ import {
 import type {
   AssetLibraryCategory,
   CanvasProject,
+  GenerateH3PromptPayload,
   GenerateJobPayload,
+  LlmSettings,
   MediaKind,
 } from "../src/shared/types.ts";
 
@@ -78,8 +86,61 @@ app.get("/api/settings", (_req, res) => {
 });
 
 app.put("/api/settings", (req, res) => {
-  const saved = saveSettings({ comfyUrl: req.body?.comfyUrl });
+  const saved = saveSettings({
+    comfyUrl: req.body?.comfyUrl,
+    llm: req.body?.llm as Partial<LlmSettings> | undefined,
+  });
   res.json(saved);
+});
+
+app.get("/api/llm/skill-status", (_req, res) => {
+  res.json(getLlmSkillStatus());
+});
+
+app.post("/api/llm/models", async (req, res) => {
+  try {
+    const models = await fetchLlmModels(
+      req.body as Partial<LlmSettings> | undefined
+    );
+    res.json({ models });
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : String(err),
+      models: [],
+    });
+  }
+});
+
+app.post("/api/llm/test", async (req, res) => {
+  const result = await testLlmConnection(
+    req.body as Partial<LlmSettings> | undefined
+  );
+  res.json(result);
+});
+
+app.post("/api/llm/generate-h3-prompt", async (req, res) => {
+  const payload = req.body as GenerateH3PromptPayload | undefined;
+  if (!payload || !payload.idea || !payload.idea.trim()) {
+    res.status(400).json({ error: "请先在提示词节点或镜头中输入你的画面想法" });
+    return;
+  }
+  try {
+    const result = await generateH3Prompt({
+      taskMode: payload.taskMode || "t2v",
+      durationSec: Number(payload.durationSec) || 5,
+      ratio: payload.ratio || "16:9",
+      idea: payload.idea,
+      existingPrompt: payload.existingPrompt,
+      images: Array.isArray(payload.images) ? payload.images : [],
+      videos: Array.isArray(payload.videos) ? payload.videos : [],
+      audios: Array.isArray(payload.audios) ? payload.audios : [],
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 });
 
 app.get("/api/workflow", (_req, res) => {

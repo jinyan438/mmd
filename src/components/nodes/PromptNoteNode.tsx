@@ -1,6 +1,6 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { BookmarkPlus, Check, Eraser, FileText, FolderOpen, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PORT_COLORS } from "../../lib/graphResolver";
 import { useCanvasStore } from "../../store/canvasStore";
 import type { PromptNoteNodeData } from "../../types/canvas";
@@ -12,7 +12,21 @@ export function PromptNoteNode({ id, data, selected }: NodeProps) {
   const deleteNode = useCanvasStore((s) => s.deleteNode);
   const createPromptAsset = useCanvasStore((s) => s.createPromptAsset);
   const setLibraryOpen = useCanvasStore((s) => s.setLibraryOpen);
+  const storeText = useCanvasStore((s) => {
+    const found = s.nodes.find((n) => n.id === id);
+    return found?.type === "promptNote"
+      ? ((found.data as PromptNoteNodeData).text ?? "")
+      : "";
+  });
+  const [draftText, setDraftText] = useState(storeText);
+  const isComposingRef = useRef(false);
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!isComposingRef.current && storeText !== draftText) {
+      setDraftText(storeText);
+    }
+  }, [storeText]);
 
   const handleSaveToLibrary = async () => {
     if (!nodeData.text?.trim()) return;
@@ -81,8 +95,23 @@ export function PromptNoteNode({ id, data, selected }: NodeProps) {
       <div className="p-3">
         {selected ? (
           <textarea
-            value={nodeData.text}
-            onChange={(e) => updateNodeData(id, { text: e.target.value })}
+            value={draftText}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+            }}
+            onCompositionEnd={(e) => {
+              isComposingRef.current = false;
+              const val = e.currentTarget.value;
+              setDraftText(val);
+              updateNodeData(id, { text: val });
+            }}
+            onChange={(e) => {
+              const val = e.target.value;
+              setDraftText(val);
+              if (!isComposingRef.current) {
+                updateNodeData(id, { text: val });
+              }
+            }}
             placeholder="输入场景、运镜或角色提示词..."
             rows={5}
             autoFocus

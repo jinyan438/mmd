@@ -9,21 +9,29 @@ import {
   Dices,
   Download,
   Film,
+  Loader2,
   Music,
   Scissors,
   SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
+  Wand2,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../../lib/api";
 import { extractVideoFrame } from "../../lib/frameExtract";
 import {
   durationToMinimaxFramesClient,
   PORT_COLORS,
   resolveDirectorInputs,
 } from "../../lib/graphResolver";
-import type { TakeRecord, TaskMode } from "../../shared/types";
+import type {
+  PromptGenImageInput,
+  PromptGenMediaInput,
+  TakeRecord,
+  TaskMode,
+} from "../../shared/types";
 import { useCanvasStore } from "../../store/canvasStore";
 import type { DirectorNodeData } from "../../types/canvas";
 import { NodeShell, ToolbarButton, ToolbarDivider } from "./NodeShell";
@@ -98,14 +106,33 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
   );
   const startGeneration = useCanvasStore((s) => s.startGeneration);
   const cancelGeneration = useCanvasStore((s) => s.cancelGeneration);
+  const pushHistory = useCanvasStore((s) => s.pushHistory);
+  const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
 
   const [detailOpen, setDetailOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [generatingPrompt, setGeneratingPrompt] = useState(false);
+  const [promptGenInfo, setPromptGenInfo] = useState<string | null>(null);
   const [extracting, setExtracting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+
+  const storePrompt = useCanvasStore((s) => {
+    const found = s.nodes.find((n) => n.id === id);
+    return found?.type === "h3Director"
+      ? ((found.data as DirectorNodeData).prompt ?? "")
+      : "";
+  });
+  const [draftPrompt, setDraftPrompt] = useState(storePrompt);
+  const isComposingRef = useRef(false);
+
+  useEffect(() => {
+    if (!isComposingRef.current && storePrompt !== draftPrompt) {
+      setDraftPrompt(storePrompt);
+    }
+  }, [storePrompt]);
 
   const resolved = useMemo(() => {
     const selfNode = nodes.find((n) => n.id === id);
@@ -193,11 +220,11 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
 
   const insertTagAtCursor = (tag: string) => {
     const el = textareaRef.current;
-    const current = nodeData.prompt || "";
+    const current = draftPrompt || "";
     if (!el) {
-      updateNodeData(id, {
-        prompt: current ? `${current} ${tag}` : tag,
-      });
+      const next = current ? `${current} ${tag}` : tag;
+      setDraftPrompt(next);
+      updateNodeData(id, { prompt: next });
       return;
     }
     const start = el.selectionStart ?? current.length;
@@ -207,6 +234,7 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
     const padLeft = before && !/\s$/.test(before) ? " " : "";
     const padRight = after && !/^\s/.test(after) ? " " : "";
     const next = `${before}${padLeft}${tag}${padRight}${after}`;
+    setDraftPrompt(next);
     updateNodeData(id, { prompt: next });
     requestAnimationFrame(() => {
       el.focus();
@@ -225,6 +253,144 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleGenerateH3Prompt = async () => {
+    if (generatingPrompt || !resolved) return;
+    const upstreamIdea = resolved.upstreamPrompts
+      .map((p) => p.text.trim())
+      .filter(Boolean)
+      .join("\n\n");
+    const localPrompt = (nodeData.prompt || "").trim();
+    const idea = upstreamIdea || localPrompt;
+
+    if (!idea) {
+      setLocalError("请先在接入的提示词节点或镜头输入框中写下画面想法");
+      return;
+    }
+
+    setLocalError(null);
+    setPromptGenInfo(null);
+    setGeneratingPrompt(true);
+
+    try {
+      const mode = resolved.resolvedMode;
+      const images: PromptGenImageInput[] = [];
+      const isBaseKeyframeMode = mode === "i2v" || mode === "fl2v";
+
+      if (isBaseKeyframeMode) {
+        let picIdx = 1;
+        if (resolved.startFrame && resolved.startFrame.asset.kind === "image") {
+          images.push({
+            role: "startFrame",
+            tag: `<Picture ${picIdx++}>`,
+            name: resolved.startFrame.label,
+            assetId: resolved.startFrame.asset.id,
+            comfyRelPath: resolved.startFrame.asset.comfyRelPath,
+            url: resolved.startFrame.asset.url,
+            boundPrompt: resolved.startFrame.boundPrompt,
+          });
+        }
+        if (resolved.endFrame && resolved.endFrame.asset.kind === "image") {
+          images.push({
+            role: "endFrame",
+            tag: `<Picture ${picIdx++}>`,
+            name: resolved.endFrame.label,
+            assetId: resolved.endFrame.asset.id,
+            comfyRelPath: resolved.endFrame.asset.comfyRelPath,
+            url: resolved.endFrame.asset.url,
+            boundPrompt: resolved.endFrame.boundPrompt,
+          });
+        }
+      } else {
+        resolved.refImages.forEach((item, idx) => {
+          images.push({
+            role: "refImage",
+            tag: `<Picture ${idx + 1}>`,
+            name: item.label,
+            assetId: item.asset.id,
+            comfyRelPath: item.asset.comfyRelPath,
+            url: item.asset.url,
+            boundPrompt: item.boundPrompt,
+          });
+        });
+        if (resolved.startFrame && resolved.startFrame.asset.kind === "image") {
+          images.push({
+            role: "startFrame",
+            tag: "首帧锚点图",
+            name: resolved.startFrame.label,
+            assetId: resolved.startFrame.asset.id,
+            comfyRelPath: resolved.startFrame.asset.comfyRelPath,
+            url: resolved.startFrame.asset.url,
+            boundPrompt: resolved.startFrame.boundPrompt,
+          });
+        }
+        if (resolved.endFrame && resolved.endFrame.asset.kind === "image") {
+          images.push({
+            role: "endFrame",
+            tag: "尾帧锚点图",
+            name: resolved.endFrame.label,
+            assetId: resolved.endFrame.asset.id,
+            comfyRelPath: resolved.endFrame.asset.comfyRelPath,
+            url: resolved.endFrame.asset.url,
+            boundPrompt: resolved.endFrame.boundPrompt,
+          });
+        }
+      }
+
+      const videos: PromptGenMediaInput[] = resolved.refVideos.map((v, idx) => ({
+        role:
+          mode === "v2v" || mode === "rv2v"
+            ? idx === 0
+              ? "sourceVideo"
+              : "refVideo"
+            : "refVideo",
+        tag: `<Video ${idx + 1}>`,
+        name: v.label,
+        boundPrompt: v.boundPrompt,
+      }));
+
+      const audios: PromptGenMediaInput[] = resolved.refAudios.map((a, idx) => ({
+        role: "refAudio",
+        tag: `<Audio ${idx + 1}>`,
+        name: a.label,
+        boundPrompt: a.boundPrompt,
+      }));
+
+      const ratioLabel =
+        params.ratio === "custom"
+          ? `${params.width}x${params.height}`
+          : params.ratio;
+
+      const res = await api.generateH3Prompt({
+        taskMode: mode,
+        durationSec: params.durationSec,
+        ratio: ratioLabel,
+        idea,
+        existingPrompt:
+          upstreamIdea && localPrompt && !resolved.isH3PromptOverride
+            ? localPrompt
+            : undefined,
+        images,
+        videos,
+        audios,
+      });
+
+      pushHistory();
+      updateNodeData(id, { prompt: res.prompt });
+      const visionNote = res.usedVision
+        ? ` · 已识图 ${res.visionImageCount} 张`
+        : images.length > 0
+          ? " · 仅传图片提示词"
+          : "";
+      setPromptGenInfo(
+        `已生成 H3 中文提示词 (${res.skillMode === "ref" ? "Ref2VA六段" : "基础三段"}${visionNote})`
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGeneratingPrompt(false);
     }
   };
 
@@ -335,6 +501,20 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
                 </option>
               ))}
             </select>
+            <ToolbarDivider />
+            <ToolbarButton
+              active={generatingPrompt}
+              disabled={generatingPrompt}
+              onClick={() => void handleGenerateH3Prompt()}
+              title="根据接入的提示词想法与图片素材，使用 H3 Skill 生成完整中文提示词并覆盖到本镜头"
+            >
+              {generatingPrompt ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-300" />
+              ) : (
+                <Wand2 className="h-3.5 w-3.5 text-indigo-300" />
+              )}
+              <span>{generatingPrompt ? "扩写中..." : "AI 提示词"}</span>
+            </ToolbarButton>
             <ToolbarDivider />
             <ToolbarButton
               active={params.refine.enabled}
@@ -643,10 +823,14 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
                   <div className="mb-1 flex items-center justify-between text-[10px] font-medium text-indigo-300">
                     <span className="flex items-center gap-1">
                       <Sparkles className="h-3 w-3" />
-                      生成时自动前置绑定提示词 ({resolved.boundAssetPrompts.length})
+                      {resolved.isH3PromptOverride
+                        ? `已绑定素材提示词 (${resolved.boundAssetPrompts.length})`
+                        : `生成时自动前置绑定提示词 (${resolved.boundAssetPrompts.length})`}
                     </span>
                     <span className="text-[9px] text-indigo-300/70">
-                      随连接序号实时同步
+                      {resolved.isH3PromptOverride
+                        ? "已供 AI 识别参考，提交时不重复前置"
+                        : "随连接序号实时同步"}
                     </span>
                   </div>
                   <div className="max-h-24 space-y-1 overflow-y-auto pr-1 text-[11px] leading-relaxed text-zinc-200">
@@ -663,19 +847,40 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
                 </div>
               )}
 
+              {promptGenInfo && (
+                <div className="mb-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[10px] text-emerald-300">
+                  {promptGenInfo}
+                </div>
+              )}
+
               {/* Clean Borderless Prompt Area */}
               <div className="relative">
                 <textarea
                   ref={textareaRef}
-                  value={nodeData.prompt}
-                  onChange={(e) => updateNodeData(id, { prompt: e.target.value })}
+                  value={draftPrompt}
+                  onCompositionStart={() => {
+                    isComposingRef.current = true;
+                  }}
+                  onCompositionEnd={(e) => {
+                    isComposingRef.current = false;
+                    const val = e.currentTarget.value;
+                    setDraftPrompt(val);
+                    updateNodeData(id, { prompt: val });
+                  }}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDraftPrompt(val);
+                    if (!isComposingRef.current) {
+                      updateNodeData(id, { prompt: val });
+                    }
+                  }}
                   placeholder={
                     resolved?.upstreamPrompts.length
-                      ? `已串联 ${resolved.upstreamPrompts.length} 组上游提示词，可在此追加镜头描述...`
+                      ? `已串联 ${resolved.upstreamPrompts.length} 组上游提示词，点击顶部「AI 提示词」即可覆盖生成完整中文提示词...`
                       : "描述你的视频镜头、动作与运镜（点击上方参考图可插入 <Picture N>）"
                   }
-                  rows={4}
-                  className="nodrag nowheel w-full resize-none bg-transparent text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-500 outline-none"
+                  rows={resolved?.isH3PromptOverride ? 8 : 4}
+                  className="nodrag nowheel w-full resize-y bg-transparent text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-500 outline-none"
                 />
                 <span className="pointer-events-none absolute right-0 bottom-0 font-mono text-[10px] text-zinc-600">
                   {(resolved?.combinedPrompt || "").length}
@@ -1298,8 +1503,17 @@ export function H3DirectorNode({ id, data, selected }: NodeProps) {
 
               {/* Inline Error */}
               {displayError && (
-                <div className="mt-2 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-300">
-                  {displayError}
+                <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-300">
+                  <span className="break-all">{displayError}</span>
+                  {displayError.includes("设置") && (
+                    <button
+                      type="button"
+                      onClick={() => setSettingsOpen(true)}
+                      className="nodrag shrink-0 rounded bg-red-500/20 px-2 py-0.5 text-[10px] font-medium text-red-100 hover:bg-red-500/35"
+                    >
+                      去设置
+                    </button>
+                  )}
                 </div>
               )}
 

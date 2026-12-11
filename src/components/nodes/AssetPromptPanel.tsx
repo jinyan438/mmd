@@ -1,5 +1,5 @@
 import { Check, Save, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AssetRecord } from "../../shared/types";
 import { useCanvasStore } from "../../store/canvasStore";
 
@@ -19,8 +19,21 @@ export function AssetPromptPanel({
   const updateNodeData = useCanvasStore((s) => s.updateNodeData);
   const updateAssetMetadata = useCanvasStore((s) => s.updateAssetMetadata);
   const promptAssets = useCanvasStore((s) => s.promptAssets);
+  const storeBoundPrompt = useCanvasStore((s) => {
+    const found = s.nodes.find((n) => n.id === nodeId);
+    const d = found?.data as { boundPrompt?: string } | undefined;
+    return typeof d?.boundPrompt === "string" ? d.boundPrompt : boundPrompt;
+  });
+  const [draftBoundPrompt, setDraftBoundPrompt] = useState(storeBoundPrompt);
+  const isComposingRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+
+  useEffect(() => {
+    if (!isComposingRef.current && storeBoundPrompt !== draftBoundPrompt) {
+      setDraftBoundPrompt(storeBoundPrompt);
+    }
+  }, [storeBoundPrompt]);
 
   const canSyncToLibrary = Boolean(asset && !asset.id.startsWith("comfy_"));
   const libraryPrompt = asset?.boundPrompt || "";
@@ -76,8 +89,23 @@ export function AssetPromptPanel({
       </div>
 
       <textarea
-        value={boundPrompt}
-        onChange={(e) => updateNodeData(nodeId, { boundPrompt: e.target.value })}
+        value={draftBoundPrompt}
+        onCompositionStart={() => {
+          isComposingRef.current = true;
+        }}
+        onCompositionEnd={(e) => {
+          isComposingRef.current = false;
+          const val = e.currentTarget.value;
+          setDraftBoundPrompt(val);
+          updateNodeData(nodeId, { boundPrompt: val });
+        }}
+        onChange={(e) => {
+          const val = e.target.value;
+          setDraftBoundPrompt(val);
+          if (!isComposingRef.current) {
+            updateNodeData(nodeId, { boundPrompt: val });
+          }
+        }}
         placeholder={`输入该素材的绑定提示词（连入生成节点时自动前置为 ${tagHint}是...）`}
         rows={4}
         className="nodrag nowheel w-full resize-none rounded-lg border border-white/[0.08] bg-[#111114] px-2.5 py-2 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-indigo-400/50"

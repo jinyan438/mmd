@@ -37,6 +37,7 @@ export interface ResolvedDirectorInputs {
   boundAssetPrompts: BoundPromptEntry[];
   upstreamPrompts: { nodeId: string; text: string }[];
   combinedPrompt: string;
+  isH3PromptOverride: boolean;
   startFrame: WiredRefItem | null;
   endFrame: WiredRefItem | null;
   startFramePending: boolean;
@@ -45,6 +46,14 @@ export interface ResolvedDirectorInputs {
   refVideos: WiredRefItem[];
   refAudios: WiredRefItem[];
   resolvedMode: ResolvedTaskMode;
+}
+
+export function isStructuredH3Prompt(text: string | undefined): boolean {
+  const trimmed = (text || "").trim();
+  if (!trimmed) return false;
+  return /^(?:motion_transfer:|vfx_edit:|For the target video|How the reference pictures align|subject_definitions:|integrated_multimodal_description:)/i.test(
+    trimmed
+  );
 }
 
 export type PortKind = "image" | "video" | "audio" | "prompt";
@@ -490,13 +499,17 @@ export function resolveDirectorInputs(
   });
 
   const boundPromptBlock = boundAssetPrompts.map((b) => b.formatted).join("\n");
-  const combinedPrompt = [
-    boundPromptBlock,
-    ...upstreamPrompts.map((p) => p.text),
-    (data.prompt || "").trim(),
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const localPromptTrimmed = (data.prompt || "").trim();
+  const isH3PromptOverride = isStructuredH3Prompt(localPromptTrimmed);
+  const combinedPrompt = isH3PromptOverride
+    ? localPromptTrimmed
+    : [
+        boundPromptBlock,
+        ...upstreamPrompts.map((p) => p.text),
+        localPromptTrimmed,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
 
   const resolvedMode = inferTaskMode(
     {
@@ -515,6 +528,7 @@ export function resolveDirectorInputs(
     boundAssetPrompts,
     upstreamPrompts,
     combinedPrompt,
+    isH3PromptOverride,
     startFrame,
     endFrame,
     startFramePending,
