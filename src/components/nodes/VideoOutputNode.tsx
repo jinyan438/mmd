@@ -1,11 +1,19 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Clock, Download, Scissors, Trash2 } from "lucide-react";
+import {
+  Clock,
+  Download,
+  Film,
+  Info,
+  Scissors,
+  Trash2,
+} from "lucide-react";
 import { useRef, useState } from "react";
 import { extractVideoFrame } from "../../lib/frameExtract";
 import { PORT_COLORS } from "../../lib/graphResolver";
-import { useCanvasStore } from "../../store/canvasStore";
 import type { TakeRecord } from "../../shared/types";
+import { useCanvasStore } from "../../store/canvasStore";
 import type { VideoOutputNodeData } from "../../types/canvas";
+import { NodeShell, ToolbarButton, ToolbarDivider } from "./NodeShell";
 
 function resolveTakeElapsedSec(take: TakeRecord | undefined): number | null {
   if (!take) return null;
@@ -45,6 +53,7 @@ export function VideoOutputNode({ id, data, selected }: NodeProps) {
   );
   const videoRef = useRef<HTMLVideoElement>(null);
   const [extracting, setExtracting] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
 
   const activeTake =
     nodeData.takes.find((t) => t.id === nodeData.activeTakeId) ??
@@ -72,66 +81,131 @@ export function VideoOutputNode({ id, data, selected }: NodeProps) {
   };
 
   return (
-    <div
-      className={`group relative w-80 overflow-hidden rounded-2xl border bg-[#131720] shadow-2xl transition-colors ${
-        selected
-          ? "border-violet-400/75 ring-1 ring-violet-400/30"
-          : "border-white/10 hover:border-white/20"
-      }`}
-    >
-      <Handle
-        type="target"
-        position={Position.Left}
-        id="videoIn"
-        style={{ backgroundColor: PORT_COLORS.video }}
-      />
-
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/6 bg-white/[0.025] px-3 py-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span
-            className="h-2 w-2 shrink-0 rounded-full"
-            style={{ backgroundColor: PORT_COLORS.video }}
-          />
-          <input
-            value={nodeData.label}
-            onChange={(e) => updateNodeData(id, { label: e.target.value })}
-            className="nodrag min-w-0 flex-1 truncate bg-transparent text-xs font-semibold text-white outline-none"
-          />
-        </div>
-
-        <div className="flex items-center gap-1">
-          {nodeData.takes.length > 0 && (
-            <div className="flex items-center gap-0.5 rounded-md bg-[#0b0d12] p-0.5">
-              {nodeData.takes.map((t, idx) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => updateNodeData(id, { activeTakeId: t.id })}
-                  className={`nodrag rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
-                    t.id === activeTake?.id
-                      ? "bg-violet-600 text-white"
-                      : "text-slate-400 hover:text-white"
-                  }`}
-                >
-                  #{idx + 1}
-                </button>
-              ))}
-            </div>
+    <NodeShell
+      widthClass="w-[340px]"
+      icon={<Film className="h-3.5 w-3.5" />}
+      label={nodeData.label}
+      onLabelChange={(label) => updateNodeData(id, { label })}
+      meta={
+        activeTake
+          ? `${activeTake.width}×${activeTake.height}`
+          : undefined
+      }
+      selected={selected}
+      topToolbar={
+        <>
+          {nodeData.takes.length > 1 && (
+            <>
+              <div className="flex items-center gap-0.5 rounded-lg bg-white/[0.04] p-0.5">
+                {nodeData.takes.map((t, idx) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => updateNodeData(id, { activeTakeId: t.id })}
+                    className={`nodrag rounded-md px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                      t.id === activeTake?.id
+                        ? "bg-white text-zinc-950 font-semibold"
+                        : "text-zinc-400 hover:text-white"
+                    }`}
+                  >
+                    #{idx + 1}
+                  </button>
+                ))}
+              </div>
+              <ToolbarDivider />
+            </>
           )}
-          <button
-            type="button"
+          {activeTake && (
+            <>
+              <ToolbarButton
+                disabled={extracting}
+                onClick={() => void handleExtract("current")}
+                title="截取当前播放帧为图片节点"
+              >
+                <Scissors className="h-3.5 w-3.5" />
+                <span>截当前帧</span>
+              </ToolbarButton>
+              <ToolbarButton
+                disabled={extracting}
+                onClick={() => void handleExtract("last")}
+                title="截取尾帧为图片节点"
+              >
+                <Scissors className="h-3.5 w-3.5" />
+                <span>截尾帧</span>
+              </ToolbarButton>
+              <a
+                href={activeTake.url}
+                download={`H3_${activeTake.taskType}_${activeTake.seed}.mp4`}
+                className="nodrag flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-white/[0.08] hover:text-white"
+                title="下载视频"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>下载</span>
+              </a>
+              <ToolbarButton
+                active={infoOpen}
+                onClick={() => setInfoOpen((v) => !v)}
+                title="查看生成参数"
+              >
+                <Info className="h-3.5 w-3.5" />
+              </ToolbarButton>
+              <ToolbarDivider />
+            </>
+          )}
+          <ToolbarButton
+            danger
             onClick={() => deleteNode(id)}
-            className="nodrag rounded p-1 text-slate-500 opacity-0 transition-opacity hover:bg-red-500/20 hover:text-red-300 group-hover:opacity-100"
-            title="删除"
+            title="删除节点"
           >
             <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* Player */}
-      <div className="relative aspect-video w-full bg-[#0b0d12]">
+          </ToolbarButton>
+        </>
+      }
+      bottomPanel={
+        selected && infoOpen && activeTake ? (
+          <div className="w-[340px] rounded-xl border border-white/[0.1] bg-[#18181c]/95 px-3 py-2 text-[11px] text-zinc-400 shadow-2xl backdrop-blur-md">
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+              <span className="rounded-md bg-white/[0.08] px-1.5 py-0.5 text-zinc-200">
+                {activeTake.taskType.toUpperCase()}
+              </span>
+              <span className="rounded-md bg-white/[0.05] px-1.5 py-0.5">
+                {activeTake.width}×{activeTake.height}
+              </span>
+              <span className="rounded-md bg-white/[0.05] px-1.5 py-0.5">
+                {activeTake.frameCount}f
+              </span>
+              <span className="rounded-md bg-white/[0.05] px-1.5 py-0.5">
+                seed:{activeTake.seed}
+              </span>
+              {elapsedSec !== null && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-white/[0.05] px-1.5 py-0.5 text-zinc-300">
+                  <Clock className="h-2.5 w-2.5 text-zinc-400" />
+                  {formatElapsed(elapsedSec)}
+                </span>
+              )}
+            </div>
+          </div>
+        ) : undefined
+      }
+      handles={
+        <>
+          <Handle
+            type="target"
+            position={Position.Left}
+            id="videoIn"
+            style={{ borderColor: PORT_COLORS.video }}
+          />
+          <Handle
+            type="source"
+            position={Position.Right}
+            id="video"
+            style={{ borderColor: PORT_COLORS.video }}
+            title="串联至下游导演台"
+          />
+        </>
+      }
+    >
+      <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-[#131316]">
         {activeTake ? (
           <video
             key={activeTake.url}
@@ -143,79 +217,11 @@ export function VideoOutputNode({ id, data, selected }: NodeProps) {
             className="nodrag h-full w-full object-contain"
           />
         ) : (
-          <div className="flex h-full items-center justify-center text-xs text-slate-600">
+          <div className="flex h-full items-center justify-center text-xs text-zinc-600">
             等待生成
           </div>
         )}
       </div>
-
-      {/* Footer Metadata + Quick Actions */}
-      {activeTake && (
-        <div className="space-y-2 border-t border-white/6 px-3 py-2">
-          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-slate-400">
-            <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-violet-300">
-              {activeTake.taskType.toUpperCase()}
-            </span>
-            <span className="rounded bg-white/5 px-1.5 py-0.5">
-              {activeTake.width}×{activeTake.height}
-            </span>
-            <span className="rounded bg-white/5 px-1.5 py-0.5">
-              {activeTake.frameCount}f
-            </span>
-            <span className="rounded bg-white/5 px-1.5 py-0.5">
-              seed:{activeTake.seed}
-            </span>
-            {elapsedSec !== null && (
-              <span
-                className="inline-flex items-center gap-1 rounded bg-white/5 px-1.5 py-0.5 text-slate-300"
-                title={`生成耗时 ${elapsedSec.toFixed(1)} 秒`}
-              >
-                <Clock className="h-2.5 w-2.5 text-slate-400" />
-                {formatElapsed(elapsedSec)}
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                disabled={extracting}
-                onClick={() => void handleExtract("current")}
-                className="nodrag flex items-center gap-1 rounded-md bg-white/5 px-2 py-1 text-[11px] text-slate-300 hover:bg-emerald-500/15 hover:text-emerald-300 disabled:opacity-50"
-              >
-                <Scissors className="h-3 w-3" />
-                截当前帧
-              </button>
-              <button
-                type="button"
-                disabled={extracting}
-                onClick={() => void handleExtract("last")}
-                className="nodrag flex items-center gap-1 rounded-md bg-white/5 px-2 py-1 text-[11px] text-slate-300 hover:bg-emerald-500/15 hover:text-emerald-300 disabled:opacity-50"
-              >
-                <Scissors className="h-3 w-3" />
-                截尾帧
-              </button>
-            </div>
-            <a
-              href={activeTake.url}
-              download={`H3_${activeTake.taskType}_${activeTake.seed}.mp4`}
-              className="nodrag flex items-center gap-1 rounded-md bg-white/5 px-2 py-1 text-[11px] text-slate-300 hover:bg-white/10 hover:text-white"
-            >
-              <Download className="h-3 w-3" />
-              下载
-            </a>
-          </div>
-        </div>
-      )}
-
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="video"
-        style={{ backgroundColor: PORT_COLORS.video }}
-        title="串联至下游导演台"
-      />
-    </div>
+    </NodeShell>
   );
 }

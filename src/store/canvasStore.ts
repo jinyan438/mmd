@@ -43,6 +43,8 @@ function normalizeNodes(rawNodes: CanvasNode[]): CanvasNode[] {
       ...n,
       data: {
         ...d,
+        takes: Array.isArray(d.takes) ? d.takes : [],
+        activeTakeId: d.activeTakeId ?? null,
         params: {
           ...DEFAULT_DIRECTOR_PARAMS,
           ...p,
@@ -65,6 +67,104 @@ function normalizeNodes(rawNodes: CanvasNode[]): CanvasNode[] {
   });
 }
 
+function mergeLegacyVideoOutputs(
+  rawNodes: CanvasNode[],
+  rawEdges: CanvasEdge[]
+): { nodes: CanvasNode[]; edges: CanvasEdge[]; migrated: boolean } {
+  const nodes = normalizeNodes(rawNodes);
+  const edges = rawEdges || [];
+  const directorMap = new Map<string, CanvasNode>();
+  for (const n of nodes) {
+    if (n.type === "h3Director") directorMap.set(n.id, n);
+  }
+
+  const outputToDirector = new Map<string, string>();
+  for (const n of nodes) {
+    if (n.type !== "videoOutput") continue;
+    const d = n.data as VideoOutputNodeData;
+    let parentId = d.directorNodeId;
+    if (!parentId || !directorMap.has(parentId)) {
+      const inEdge = edges.find(
+        (e) => e.target === n.id && directorMap.has(e.source)
+      );
+      if (inEdge) parentId = inEdge.source;
+    }
+    if (parentId && directorMap.has(parentId)) {
+      outputToDirector.set(n.id, parentId);
+    }
+  }
+
+  if (outputToDirector.size === 0) {
+    return { nodes, edges, migrated: false };
+  }
+
+  const mergedTakesByDirector = new Map<
+    string,
+    { takes: TakeRecord[]; activeTakeId: string | null }
+  >();
+  for (const [dirId, dirNode] of directorMap.entries()) {
+    const d = dirNode.data as DirectorNodeData;
+    mergedTakesByDirector.set(dirId, {
+      takes: [...(d.takes || [])],
+      activeTakeId: d.activeTakeId ?? null,
+    });
+  }
+
+  for (const n of nodes) {
+    if (n.type !== "videoOutput") continue;
+    const parentId = outputToDirector.get(n.id);
+    if (!parentId) continue;
+    const outData = n.data as VideoOutputNodeData;
+    const bucket = mergedTakesByDirector.get(parentId)!;
+    for (const t of outData.takes || []) {
+      if (!bucket.takes.some((x) => x.jobId === t.jobId || x.id === t.id)) {
+        bucket.takes.push(t);
+      }
+    }
+    if (outData.activeTakeId) {
+      bucket.activeTakeId = outData.activeTakeId;
+    } else if (!bucket.activeTakeId && bucket.takes.length > 0) {
+      bucket.activeTakeId = bucket.takes[bucket.takes.length - 1].id;
+    }
+  }
+
+  const nextNodes = nodes
+    .filter((n) => !outputToDirector.has(n.id))
+    .map((n) => {
+      if (n.type !== "h3Director") return n;
+      const bucket = mergedTakesByDirector.get(n.id);
+      if (!bucket) return n;
+      return {
+        ...n,
+        data: {
+          ...(n.data as DirectorNodeData),
+          takes: bucket.takes,
+          activeTakeId: bucket.activeTakeId,
+        },
+      } as CanvasNode;
+    });
+
+  const nextEdges: CanvasEdge[] = [];
+  for (const e of edges) {
+    // Drop the old director -> videoOutput edge
+    if (outputToDirector.has(e.target)) continue;
+    // Rewire downstream edges coming from the merged videoOutput to its parent director
+    if (outputToDirector.has(e.source)) {
+      const parentId = outputToDirector.get(e.source)!;
+      if (parentId === e.target) continue;
+      nextEdges.push({
+        ...e,
+        source: parentId,
+        sourceHandle: "video",
+      });
+      continue;
+    }
+    nextEdges.push(e);
+  }
+
+  return { nodes: nextNodes, edges: nextEdges, migrated: true };
+}
+
 function createStarterNodes(): CanvasNode[] {
   return [
     {
@@ -80,6 +180,8 @@ function createStarterNodes(): CanvasNode[] {
         refImageOrder: [],
         refVideoOrder: [],
         refAudioOrder: [],
+        takes: [],
+        activeTakeId: null,
       },
     },
   ];
@@ -192,69 +294,25 @@ function setSavingSafe(saving: boolean) {
   useCanvasStore.setState({ saving });
 }
 
-function appendTakeToOutputNode(
+function appendTakeToDirectorNode(
   nodes: CanvasNode[],
-  edges: CanvasEdge[],
   directorId: string,
   take: TakeRecord
-): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
-  const existingOutEdge = edges.find(
-    (e) =>
-      e.source === directorId &&
-      nodes.some((n) => n.id === e.target && n.type === "videoOutput")
-  );
-
-  if (existingOutEdge) {
-    const nextNodes = nodes.map((n) => {
-      if (n.id !== existingOutEdge.target || n.type !== "videoOutput") return n;
-      const d = n.data as VideoOutputNodeData;
-      if (d.takes.some((t) => t.jobId === take.jobId)) return n;
-      return {
-        ...n,
-        data: {
-          ...d,
-          takes: [...d.takes, take],
-          activeTakeId: take.id,
-        },
-      };
-    });
-    return { nodes: nextNodes, edges };
-  }
-
-  const director = nodes.find((n) => n.id === directorId);
-  const pos = director
-    ? { x: director.position.x + 480, y: director.position.y }
-    : { x: 920, y: 140 };
-  const directorLabel =
-    (director?.data as DirectorNodeData | undefined)?.label || "镜头";
-  const outputId = uid("out");
-
-  const outputNode: CanvasNode = {
-    id: outputId,
-    type: "videoOutput",
-    position: pos,
-    data: {
-      label: `${directorLabel} 成片`,
-      directorNodeId: directorId,
-      takes: [take],
-      activeTakeId: take.id,
-    },
-  };
-
-  const edge: CanvasEdge = {
-    id: uid("edge"),
-    source: directorId,
-    sourceHandle: "video",
-    target: outputId,
-    targetHandle: "videoIn",
-    type: "typed",
-    data: { color: PORT_COLORS.video },
-  };
-
-  return {
-    nodes: [...nodes, outputNode],
-    edges: [...edges, edge],
-  };
+): CanvasNode[] {
+  return nodes.map((n) => {
+    if (n.id !== directorId || n.type !== "h3Director") return n;
+    const d = n.data as DirectorNodeData;
+    const prevTakes = d.takes || [];
+    if (prevTakes.some((t) => t.jobId === take.jobId)) return n;
+    return {
+      ...n,
+      data: {
+        ...d,
+        takes: [...prevTakes, take],
+        activeTakeId: take.id,
+      },
+    } as CanvasNode;
+  });
 }
 
 export const useCanvasStore = create<CanvasState>((set, get) => ({
@@ -306,19 +364,24 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
 
       const nextList = (await api.listProjects()).projects;
+      const merged = mergeLegacyVideoOutputs(
+        (activeProject.nodes as CanvasNode[]) || createStarterNodes(),
+        (activeProject.edges as CanvasEdge[]) || []
+      );
       set({
         projectId: activeProject.id,
         projectName: activeProject.name,
         projects: nextList,
-        nodes: normalizeNodes(
-          (activeProject.nodes as CanvasNode[]) || createStarterNodes()
-        ),
-        edges: (activeProject.edges as CanvasEdge[]) || [],
+        nodes: merged.nodes,
+        edges: merged.edges,
         viewport: activeProject.viewport ?? { x: 80, y: 60, zoom: 0.9 },
         assets: assetRes.assets,
         comfyStatus: status,
         initialized: true,
       });
+      if (merged.migrated) {
+        scheduleProjectSave(get);
+      }
     } catch {
       set({ initialized: true });
     }
@@ -467,6 +530,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         refImageOrder: [],
         refVideoOrder: [],
         refAudioOrder: [],
+        takes: [],
+        activeTakeId: null,
         ...partialData,
       };
     }
@@ -531,12 +596,19 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const selected = nodes.filter((n) => n.selected && n.type !== "videoOutput");
     if (!selected.length) return;
     get().pushHistory();
-    const clones = selected.map((n) => ({
-      ...structuredClone(n),
-      id: uid(n.type ?? "node"),
-      position: { x: n.position.x + 40, y: n.position.y + 40 },
-      selected: false,
-    })) as CanvasNode[];
+    const clones = selected.map((n) => {
+      const cloned = structuredClone(n);
+      if (cloned.type === "h3Director") {
+        (cloned.data as DirectorNodeData).takes = [];
+        (cloned.data as DirectorNodeData).activeTakeId = null;
+      }
+      return {
+        ...cloned,
+        id: uid(n.type ?? "node"),
+        position: { x: n.position.x + 40, y: n.position.y + 40 },
+        selected: false,
+      };
+    }) as CanvasNode[];
     set((state) => ({
       nodes: [...state.nodes, ...clones],
     }));
@@ -611,15 +683,22 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   loadProject: async (id) => {
     const res = await api.getProject(id);
+    const merged = mergeLegacyVideoOutputs(
+      (res.project.nodes as CanvasNode[]) || [],
+      (res.project.edges as CanvasEdge[]) || []
+    );
     set({
       projectId: res.project.id,
       projectName: res.project.name,
-      nodes: normalizeNodes((res.project.nodes as CanvasNode[]) || []),
-      edges: (res.project.edges as CanvasEdge[]) || [],
+      nodes: merged.nodes,
+      edges: merged.edges,
       viewport: res.project.viewport ?? { x: 80, y: 60, zoom: 0.9 },
       historyPast: [],
       historyFuture: [],
     });
+    if (merged.migrated) {
+      scheduleProjectSave(get);
+    }
   },
 
   createProject: async (name) => {
@@ -674,16 +753,23 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       updatedAt: Date.now(),
     });
     const list = await api.listProjects();
+    const merged = mergeLegacyVideoOutputs(
+      (res.project.nodes as CanvasNode[]) || [],
+      (res.project.edges as CanvasEdge[]) || []
+    );
     set({
       projectId: res.project.id,
       projectName: res.project.name,
       projects: list.projects,
-      nodes: normalizeNodes((res.project.nodes as CanvasNode[]) || []),
-      edges: (res.project.edges as CanvasEdge[]) || [],
+      nodes: merged.nodes,
+      edges: merged.edges,
       viewport: res.project.viewport ?? { x: 80, y: 60, zoom: 0.9 },
       historyPast: [],
       historyFuture: [],
     });
+    if (merged.migrated) {
+      scheduleProjectSave(get);
+    }
   },
 
   startGeneration: async (directorId) => {
@@ -796,13 +882,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         prompt: directorData?.prompt || "",
         createdAt: Date.now(),
       };
-      const updated = appendTakeToOutputNode(
+      const nextNodes = appendTakeToDirectorNode(
         get().nodes,
-        get().edges,
         job.nodeId,
         take
       );
-      set({ nodes: updated.nodes, edges: updated.edges });
+      set({ nodes: nextNodes });
       scheduleProjectSave(get);
       void get().refreshAssets();
     }

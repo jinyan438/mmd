@@ -3,32 +3,16 @@ import {
   Download,
   FilePlus2,
   FolderOpen,
-  Image,
-  LayoutGrid,
-  MessageSquareText,
-  Music,
   Settings,
   Trash2,
   Upload,
-  Video,
 } from "lucide-react";
 import { useRef } from "react";
 import { api } from "../lib/api";
 import type { CanvasProject } from "../shared/types";
 import { useCanvasStore } from "../store/canvasStore";
 
-interface TopBarProps {
-  onSpawnAtCenter: (
-    type:
-      | "imageAsset"
-      | "videoAsset"
-      | "audioAsset"
-      | "promptNote"
-      | "h3Director"
-  ) => void;
-}
-
-export function TopBar({ onSpawnAtCenter }: TopBarProps) {
+export function TopBar() {
   const projectId = useCanvasStore((s) => s.projectId);
   const projectName = useCanvasStore((s) => s.projectName);
   const projects = useCanvasStore((s) => s.projects);
@@ -43,7 +27,6 @@ export function TopBar({ onSpawnAtCenter }: TopBarProps) {
   const importProjectJson = useCanvasStore((s) => s.importProjectJson);
   const setLibraryOpen = useCanvasStore((s) => s.setLibraryOpen);
   const setSettingsOpen = useCanvasStore((s) => s.setSettingsOpen);
-  const autoLayout = useCanvasStore((s) => s.autoLayout);
 
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -72,20 +55,20 @@ export function TopBar({ onSpawnAtCenter }: TopBarProps) {
     : "";
 
   return (
-    <header className="pointer-events-none fixed top-3 right-3 left-3 z-30 flex items-center justify-between gap-2">
-      {/* Left: Brand & Project Selector */}
-      <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/10 bg-[#131720]/90 px-2.5 py-1.5 shadow-xl backdrop-blur-md">
-        <div className="flex items-center gap-1.5 pr-1 text-sm font-semibold tracking-tight text-white">
-          <Clapperboard className="h-4 w-4 text-indigo-400" />
+    <header className="pointer-events-none fixed top-3.5 right-4 left-4 z-30 flex items-center justify-between gap-3">
+      {/* Left: Minimal Brand & Project Switcher */}
+      <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#16161a]/88 px-2.5 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.45)] backdrop-blur-md">
+        <div className="flex items-center gap-1.5 pr-1 text-[13px] font-semibold tracking-tight text-white">
+          <Clapperboard className="h-4 w-4 text-zinc-200" />
           <span>H3 导演台</span>
         </div>
 
-        <div className="h-4 w-px bg-white/10" />
+        <div className="h-3.5 w-px bg-white/[0.09]" />
 
         <select
           value={projectId}
           onChange={(e) => void loadProject(e.target.value)}
-          className="rounded-lg bg-[#0b0d12] px-2 py-1 text-xs text-slate-200 outline-none"
+          className="rounded-lg bg-white/[0.04] px-2 py-1 text-xs text-zinc-200 outline-none hover:bg-white/[0.08]"
         >
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
@@ -97,115 +80,64 @@ export function TopBar({ onSpawnAtCenter }: TopBarProps) {
         <input
           value={projectName}
           onChange={(e) => renameProject(e.target.value)}
-          className="w-28 rounded-lg border border-transparent bg-transparent px-1.5 py-1 text-xs text-slate-300 outline-none focus:border-white/15 focus:bg-[#0b0d12]"
+          className="w-24 rounded-lg border border-transparent bg-transparent px-1.5 py-1 text-xs text-zinc-400 outline-none transition-colors hover:text-zinc-200 focus:border-white/15 focus:bg-[#0e0e11] focus:text-white"
           title="重命名项目"
         />
 
-        <button
-          type="button"
-          onClick={() => void createProject()}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-white/8 hover:text-white"
-          title="新建画布"
-        >
-          <FilePlus2 className="h-3.5 w-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => void handleExportProject()}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-white/8 hover:text-white"
-          title="导出项目 JSON"
-        >
-          <Download className="h-3.5 w-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => importInputRef.current?.click()}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-white/8 hover:text-white"
-          title="导入项目 JSON"
-        >
-          <Upload className="h-3.5 w-3.5" />
-        </button>
-
-        {projects.length > 1 && (
+        <div className="flex items-center gap-0.5">
           <button
             type="button"
-            onClick={() => void deleteProject(projectId)}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-red-500/20 hover:text-red-300"
-            title="删除当前项目"
+            onClick={() => void createProject()}
+            className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.07] hover:text-white"
+            title="新建画布"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <FilePlus2 className="h-3.5 w-3.5" />
           </button>
-        )}
+
+          <button
+            type="button"
+            onClick={() => void handleExportProject()}
+            className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.07] hover:text-white"
+            title="导出项目 JSON"
+          >
+            <Download className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => importInputRef.current?.click()}
+            className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.07] hover:text-white"
+            title="导入项目 JSON"
+          >
+            <Upload className="h-3.5 w-3.5" />
+          </button>
+
+          {projects.length > 1 && (
+            <button
+              type="button"
+              onClick={() => void deleteProject(projectId)}
+              className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-red-500/15 hover:text-red-300"
+              title="删除当前项目"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
 
         {saving && (
-          <span className="text-[10px] text-slate-500">保存中...</span>
+          <span className="pl-0.5 text-[10px] text-zinc-500">保存中</span>
         )}
-      </div>
-
-      {/* Center: Quick Add Palette */}
-      <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-white/10 bg-[#131720]/90 p-1 shadow-xl backdrop-blur-md">
-        <button
-          type="button"
-          onClick={() => onSpawnAtCenter("imageAsset")}
-          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 hover:bg-emerald-500/15 hover:text-emerald-300"
-        >
-          <Image className="h-3.5 w-3.5 text-emerald-400" />
-          <span>图片</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSpawnAtCenter("videoAsset")}
-          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 hover:bg-violet-500/15 hover:text-violet-300"
-        >
-          <Video className="h-3.5 w-3.5 text-violet-400" />
-          <span>视频</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSpawnAtCenter("audioAsset")}
-          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 hover:bg-amber-500/15 hover:text-amber-300"
-        >
-          <Music className="h-3.5 w-3.5 text-amber-400" />
-          <span>音频</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSpawnAtCenter("promptNote")}
-          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 hover:bg-sky-500/15 hover:text-sky-300"
-        >
-          <MessageSquareText className="h-3.5 w-3.5 text-sky-400" />
-          <span>提示词</span>
-        </button>
-        <div className="mx-0.5 h-4 w-px bg-white/10" />
-        <button
-          type="button"
-          onClick={() => onSpawnAtCenter("h3Director")}
-          className="flex items-center gap-1.5 rounded-lg bg-indigo-600/90 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
-        >
-          <Clapperboard className="h-3.5 w-3.5" />
-          <span>+ 导演台</span>
-        </button>
-        <button
-          type="button"
-          onClick={autoLayout}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-white/8 hover:text-white"
-          title="自动整理布局"
-        >
-          <LayoutGrid className="h-3.5 w-3.5" />
-        </button>
       </div>
 
       {/* Right: Library & ComfyUI Status */}
-      <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/10 bg-[#131720]/90 p-1 shadow-xl backdrop-blur-md">
+      <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#16161a]/88 p-1 shadow-[0_10px_28px_rgba(0,0,0,0.45)] backdrop-blur-md">
         <button
           type="button"
           onClick={() => setLibraryOpen(!libraryOpen)}
           className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
             libraryOpen
-              ? "bg-white/12 text-white"
-              : "text-slate-300 hover:bg-white/8 hover:text-white"
+              ? "bg-white text-zinc-950 font-medium"
+              : "text-zinc-300 hover:bg-white/[0.07] hover:text-white"
           }`}
         >
           <FolderOpen className="h-3.5 w-3.5" />
@@ -215,23 +147,23 @@ export function TopBar({ onSpawnAtCenter }: TopBarProps) {
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          className="flex items-center gap-2 rounded-lg bg-[#0b0d12] px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/8"
+          className="flex items-center gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-xs text-zinc-200 transition-colors hover:bg-white/[0.09]"
         >
           <span
             className={`h-2 w-2 rounded-full ${
               connected
                 ? comfyStatus?.directorNodeAvailable
-                  ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]"
+                  ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]"
                   : "bg-amber-400"
                 : "bg-red-400"
             }`}
           />
-          <span className="font-mono text-[11px]">
+          <span className="font-mono text-[11px] text-zinc-300">
             {connected
               ? gpuShort || comfyStatus?.comfyUrl.replace(/^https?:\/\//, "")
               : "ComfyUI 未连接"}
           </span>
-          <Settings className="h-3.5 w-3.5 text-slate-400" />
+          <Settings className="h-3.5 w-3.5 text-zinc-400" />
         </button>
       </div>
 

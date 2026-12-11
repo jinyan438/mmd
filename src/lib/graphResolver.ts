@@ -232,6 +232,29 @@ function extractVideoAssetFromNode(
   }
   if (node.type === "h3Director") {
     const d = node.data as DirectorNodeData;
+    const directTakes = d.takes || [];
+    const directTake =
+      directTakes.find((t) => t.id === d.activeTakeId) ??
+      directTakes[directTakes.length - 1];
+    if (directTake) {
+      return {
+        label: d.label || "镜头",
+        asset: {
+          id: directTake.outputAssetId || directTake.jobId,
+          sha256: directTake.jobId,
+          kind: "video",
+          name: `${d.label || "镜头"}.mp4`,
+          filename: `${directTake.jobId}.mp4`,
+          mimeType: "video/mp4",
+          size: 0,
+          url: directTake.url,
+          width: directTake.width,
+          height: directTake.height,
+          durationSec: directTake.durationSec,
+          createdAt: directTake.createdAt,
+        },
+      };
+    }
     const outEdge = edges.find(
       (e) =>
         e.source === node.id &&

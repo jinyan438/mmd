@@ -9,6 +9,7 @@ import {
   type Connection,
 } from "@xyflow/react";
 import { useCallback, useEffect, useState } from "react";
+import { BottomDock } from "./components/BottomDock";
 import { CanvasContextMenu } from "./components/CanvasContextMenu";
 import { MediaLibraryDrawer } from "./components/MediaLibraryDrawer";
 import { SettingsModal } from "./components/SettingsModal";
@@ -133,11 +134,26 @@ function InfiniteCanvasWorkspace() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("paste", onPaste);
     };
-  }, [undo, redo, duplicateSelected, screenToFlowPosition, addAssetNode, refreshAssets]);
+  }, [
+    undo,
+    redo,
+    duplicateSelected,
+    screenToFlowPosition,
+    addAssetNode,
+    refreshAssets,
+  ]);
 
   const isValidConnection = useCallback(
-    (conn: Connection | { source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }) =>
-      isValidCanvasConnection(conn as Connection, nodes, edges),
+    (
+      conn:
+        | Connection
+        | {
+            source: string;
+            target: string;
+            sourceHandle?: string | null;
+            targetHandle?: string | null;
+          }
+    ) => isValidCanvasConnection(conn as Connection, nodes, edges),
     [nodes, edges]
   );
 
@@ -175,7 +191,7 @@ function InfiniteCanvasWorkspace() {
 
   return (
     <div
-      className="relative h-screen w-screen overflow-hidden bg-[#0b0d12]"
+      className="relative h-screen w-screen overflow-hidden bg-[#0c0c0e]"
       onClick={() => menu && setMenu(null)}
       onDragOver={(e) => {
         if (e.dataTransfer?.types.includes("Files")) {
@@ -188,7 +204,7 @@ function InfiniteCanvasWorkspace() {
       }}
       onDrop={(e) => void handleDropFiles(e)}
     >
-      <TopBar onSpawnAtCenter={handleSpawnAtCenter} />
+      <TopBar />
 
       <ReactFlow
         nodes={nodes}
@@ -218,9 +234,9 @@ function InfiniteCanvasWorkspace() {
       >
         <Background
           variant={BackgroundVariant.Dots}
-          gap={22}
-          size={1.2}
-          color="#1d2432"
+          gap={24}
+          size={1.25}
+          color="#26262b"
         />
         <Controls position="bottom-left" showInteractive={false} />
         <MiniMap
@@ -228,21 +244,26 @@ function InfiniteCanvasWorkspace() {
           pannable
           zoomable
           nodeColor={(n) => {
-            if (n.type === "h3Director") return "#6366f1";
+            if (n.type === "h3Director") return "#e4e4e7";
             if (n.type === "imageAsset") return PORT_COLORS.image;
             if (n.type === "videoAsset" || n.type === "videoOutput")
               return PORT_COLORS.video;
             if (n.type === "audioAsset") return PORT_COLORS.audio;
             if (n.type === "promptNote") return PORT_COLORS.prompt;
-            return "#475569";
+            return "#52525b";
           }}
-          maskColor="rgba(11, 13, 18, 0.72)"
+          maskColor="rgba(12, 12, 14, 0.78)"
         />
       </ReactFlow>
 
+      <BottomDock
+        onSpawnAtCenter={handleSpawnAtCenter}
+        onFitView={() => void fitView({ padding: 0.2, duration: 250 })}
+      />
+
       {dragOver && (
-        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center border-2 border-dashed border-indigo-400/70 bg-indigo-950/25 backdrop-blur-[1px]">
-          <div className="rounded-xl border border-indigo-400/40 bg-[#131720] px-5 py-3 text-sm font-medium text-indigo-200 shadow-2xl">
+        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center border-2 border-dashed border-white/40 bg-black/45 backdrop-blur-[2px]">
+          <div className="rounded-2xl border border-white/15 bg-[#18181c] px-5 py-3 text-sm font-medium text-white shadow-2xl">
             松开以上传并放置到画布
           </div>
         </div>

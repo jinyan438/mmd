@@ -35,6 +35,8 @@ export interface DirectorNodeData extends Record<string, unknown> {
   refImageOrder: string[];
   refVideoOrder: string[];
   refAudioOrder: string[];
+  takes?: TakeRecord[];
+  activeTakeId?: string | null;
 }
 
 export interface VideoOutputNodeData extends Record<string, unknown> {

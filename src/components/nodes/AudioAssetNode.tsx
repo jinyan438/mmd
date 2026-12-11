@@ -1,15 +1,16 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Music, Pause, Play, Trash2, Upload } from "lucide-react";
+import { FolderOpen, Music, Pause, Play, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { probeFileMetadata } from "../../lib/frameExtract";
 import { PORT_COLORS } from "../../lib/graphResolver";
 import { useCanvasStore } from "../../store/canvasStore";
 import type { AudioAssetNodeData } from "../../types/canvas";
+import { NodeShell, ToolbarButton, ToolbarDivider } from "./NodeShell";
 
 const BARS = [
-  32, 56, 44, 82, 68, 94, 52, 76, 88, 46, 64, 90, 58, 72, 42, 60, 84, 50, 74,
-  38,
+  28, 52, 38, 78, 64, 92, 48, 74, 86, 42, 62, 88, 54, 70, 38, 58, 82, 46, 72,
+  36, 56, 40,
 ];
 
 export function AudioAssetNode({ id, data, selected }: NodeProps) {
@@ -17,6 +18,7 @@ export function AudioAssetNode({ id, data, selected }: NodeProps) {
   const updateNodeData = useCanvasStore((s) => s.updateNodeData);
   const deleteNode = useCanvasStore((s) => s.deleteNode);
   const refreshAssets = useCanvasStore((s) => s.refreshAssets);
+  const setLibraryOpen = useCanvasStore((s) => s.setLibraryOpen);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -55,84 +57,97 @@ export function AudioAssetNode({ id, data, selected }: NodeProps) {
   const asset = nodeData.asset;
 
   return (
-    <div
-      className={`group relative w-60 overflow-hidden rounded-xl border bg-[#131720] shadow-xl transition-colors ${
-        selected
-          ? "border-amber-400/70 ring-1 ring-amber-400/30"
-          : "border-white/10 hover:border-white/20"
-      }`}
-    >
-      <div className="flex items-center justify-between gap-1.5 border-b border-white/6 bg-white/[0.02] px-2.5 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span
-            className="h-2 w-2 shrink-0 rounded-full"
-            style={{ backgroundColor: PORT_COLORS.audio }}
-          />
-          <input
-            value={nodeData.label}
-            onChange={(e) => updateNodeData(id, { label: e.target.value })}
-            className="nodrag min-w-0 flex-1 truncate bg-transparent text-xs font-medium text-slate-200 outline-none focus:text-white"
-          />
-        </div>
-        <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-          <button
-            type="button"
+    <NodeShell
+      widthClass="w-72"
+      icon={<Music className="h-3.5 w-3.5" />}
+      label={nodeData.label}
+      onLabelChange={(label) => updateNodeData(id, { label })}
+      meta={asset?.durationSec ? `${asset.durationSec.toFixed(1)}s` : undefined}
+      selected={selected}
+      topToolbar={
+        <>
+          <ToolbarButton
             onClick={() => fileInputRef.current?.click()}
-            className="nodrag rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white"
-            title="替换音频"
+            title="上传或替换音频"
           >
             <Upload className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
+            <span>{asset ? "替换音频" : "上传"}</span>
+          </ToolbarButton>
+          <ToolbarButton
+            onClick={() => setLibraryOpen(true)}
+            title="打开素材库"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>素材库</span>
+          </ToolbarButton>
+          <ToolbarDivider />
+          <ToolbarButton
+            danger
             onClick={() => deleteNode(id)}
-            className="nodrag rounded p-1 text-slate-400 hover:bg-red-500/20 hover:text-red-300"
-            title="删除"
+            title="删除节点"
           >
             <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-
-      <div className="p-2.5">
+          </ToolbarButton>
+        </>
+      }
+      handles={
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="audio"
+          style={{ borderColor: PORT_COLORS.audio }}
+          title="音频输出"
+        />
+      }
+    >
+      <div className="flex h-28 items-center justify-center rounded-2xl bg-[#131316] px-4">
         {asset ? (
-          <div className="flex items-center gap-2.5 rounded-lg bg-[#0b0d12] p-2">
+          <div className="flex w-full items-center gap-3">
             <button
               type="button"
               onClick={togglePlay}
-              className="nodrag flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-500/20 text-amber-300 hover:bg-amber-500/30"
+              className="nodrag flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-zinc-950 transition-transform hover:scale-105"
+              title={playing ? "暂停" : "播放"}
             >
               {playing ? (
-                <Pause className="h-4 w-4" />
+                <Pause className="h-4 w-4 fill-current" />
               ) : (
-                <Play className="h-4 w-4 translate-x-0.5" />
+                <Play className="h-4 w-4 translate-x-0.5 fill-current" />
               )}
             </button>
-            <div className="flex h-7 flex-1 items-center gap-[3px]">
+            <div className="flex h-9 flex-1 items-center gap-[3px]">
               {BARS.map((h, i) => (
                 <span
                   key={i}
                   style={{ height: `${h}%` }}
                   className={`flex-1 rounded-full transition-colors ${
-                    playing ? "animate-pulse bg-amber-400" : "bg-amber-500/40"
+                    playing
+                      ? "animate-pulse bg-amber-400"
+                      : "bg-zinc-600/70"
                   }`}
                 />
               ))}
             </div>
-            {asset.durationSec ? (
-              <span className="shrink-0 font-mono text-[10px] text-slate-400">
-                {asset.durationSec.toFixed(1)}s
-              </span>
-            ) : null}
             <audio ref={audioRef} src={asset.url} className="hidden" />
           </div>
         ) : (
-          <div
-            onClick={() => fileInputRef.current?.click()}
-            className="flex h-14 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#0b0d12] text-slate-500 hover:text-slate-300"
-          >
-            <Music className="h-4 w-4" />
-            <span className="text-[11px]">点击上传音频</span>
+          <div className="flex items-center gap-4 text-xs text-zinc-400">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="nodrag flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-white/[0.06] hover:text-white"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>上传</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLibraryOpen(true)}
+              className="nodrag flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-white/[0.06] hover:text-white"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              <span>从素材库选择</span>
+            </button>
           </div>
         )}
       </div>
@@ -148,13 +163,6 @@ export function AudioAssetNode({ id, data, selected }: NodeProps) {
           e.target.value = "";
         }}
       />
-
-      <Handle
-        type="source"
-        position={Position.Right}
-        id="audio"
-        style={{ backgroundColor: PORT_COLORS.audio }}
-      />
-    </div>
+    </NodeShell>
   );
 }
